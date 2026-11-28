@@ -18,7 +18,9 @@
 #   - an issue whose rows are all done closes ("Closed: every row is done."), a quiet week opens
 #     none, and a closed issue of this week reopens when it has an open row again;
 #   - two open weekly issues (a race) are merged into one; a marker quoted in a person's text is
-#     none; a long issue leaves out what each finding is; apply goes on after a failed operation.
+#     none; a long issue leaves out what each finding is; apply goes on after a failed operation;
+#   - an end-of-life base series the catalog references is a person's decision next to a newer
+#     series' row, and done once nothing references it.
 #
 #   bash test/weekly_test.sh
 set -euo pipefail
@@ -252,3 +254,21 @@ rc=0; GH_FAIL=close bash "$weekly" apply "$tmp/ops.json" > "$tmp/apply.out" 2>&1
 [ "$rc" = 1 ] && grep -q '^close 50' "$GH_LOG" && grep -q '^edit 50 .*--add-label deps' "$GH_LOG" && [ "$(grep -c '^close' "$GH_LOG")" = 1 ] \
   && grep -qF '2 operation(s) failed or were skipped' "$tmp/apply.out" || fail "apply after a failure: exit ${rc} $(cat "$GH_LOG" "$tmp/apply.out")"
 echo "ok - two open weekly issues merged into one, a long issue without what each finding is, apply goes on after a failed operation"
+
+# --- an end-of-life base series the catalog references ------------------------------------------------
+# its row is a person's decision next to a newer series' (neither supersedes the other), and done
+# once the watch no longer finds it (the reference moved: run 2026-11-28, Go's run image)
+echo '[]' > "$GH_STORE"
+rm -rf "$tmp/report"
+finding base-alpine-3.20-eol 'base: alpine 3.20 end of life 2026-04-01' 'alpine 3.20 reached its end of life on 2026-04-01 (endoflife.date), and this repository'"'"'s images still run on or build from it:'
+finding base-alpine-3.25-eol 'base: alpine 3.25 available' 'Upstream has a newer series of alpine: **3.25**.'
+mv "$tmp/report/base-alpine-3.25-eol.md" "$tmp/report/base-alpine-3.25.md"
+file 2027-01-04 --complete || fail "file: $(cat "$tmp/apply.out")"
+w="$(newest)"
+[ "$(rows "$w" | jq -c '[.[] | [.key, .state]] | sort')" = '[["base-alpine-3.20-eol","a person'"'"'s decision"],["base-alpine-3.25","a person'"'"'s decision"]]' ] \
+  && rows "$w" | jq -e '.[] | select(.key == "base-alpine-3.20-eol") | .note | startswith("move the references to a supported series")' >/dev/null \
+  || fail "an end-of-life base: $(rows "$w")"
+rm "$tmp/report/base-alpine-3.20-eol.md"
+file 2027-01-05 --complete || fail "file: $(cat "$tmp/apply.out")"
+[ "$(state_of "$w" base-alpine-3.20-eol)" = "done" ] && [ "$(state_of "$w" base-alpine-3.25)" = "a person's decision" ] || fail "the moved reference: $(rows "$w")"
+echo "ok - an end-of-life base series the catalog references is a person's decision, done once nothing references it"

@@ -34,6 +34,8 @@ def key_of:
     capture("^lang: (?<n>[a-z0-9-]+) (?<v>[0-9][0-9.]*) released$") | "\(.n)-\(.v)"
   elif test("^base: [a-z0-9-]+ [0-9]+(\\.[0-9]+)*( \\([a-z]+\\))? available$") then
     capture("^base: (?<n>[a-z0-9-]+) (?<v>[0-9][0-9.]*)") | "base-\(.n)-\(.v)"
+  elif test("^base: [a-z0-9-]+ [0-9]+(\\.[0-9]+)* end of life [0-9]{4}-[0-9]{2}-[0-9]{2}$") then
+    capture("^base: (?<n>[a-z0-9-]+) (?<v>[0-9][0-9.]*) ") | "base-\(.n)-\(.v)-eol"
   else null end;
 def kind_of: if test("^base: ") then "base" elif test(" end of life [0-9-]+$") then "eol" else "release" end;
 def eol_date: (capture(" end of life (?<d>[0-9]{4}-[0-9]{2}-[0-9]{2})$")? | .d) // null;
@@ -41,7 +43,7 @@ def eol_date: (capture(" end of life (?<d>[0-9]{4}-[0-9]{2}-[0-9]{2})$")? | .d) 
 # a toolchain (by name), a base image's series (base-alpine): of two open rows of one, the newer
 # release supersedes the older
 def image_of($languages):
-  if test("^base: ") then capture("^base: (?<n>[a-z0-9-]+) ") | "base-\(.n)"
+  if test("^base: .* available$") then capture("^base: (?<n>[a-z0-9-]+) ") | "base-\(.n)"
   elif test("^lang: [a-z0-9-]+ [0-9][0-9.]* released$") then
     capture("^lang: (?<n>[a-z0-9-]+) (?<v>[0-9][0-9.]*) released$")
     | if (.n | IN($languages[])) and (.v | test("^[0-9]+\\.[0-9]+\\.[0-9]+$")) then "\(.n)-\(.v | sub("\\.[0-9]+$"; ""))" else .n end
@@ -75,7 +77,8 @@ def about_of: (. // "") | oneline | sub(":$"; ".") | clip(500);
 def new_row($date):
   (.title | kind_of) as $k
   | {key, title, about: (.about | about_of), found: $date}
-  + if $k == "base" then {state: "a person's decision", note: "mirror the series (REQS_IMAGES) and move the images, or let it wait: the row is done once the watch no longer finds it"}
+  + if $k == "base" and (.title | test(" end of life ")) then {state: "a person's decision", note: "move the references to a supported series (mirrored first): the row is done once nothing here references it"}
+    elif $k == "base" then {state: "a person's decision", note: "mirror the series (REQS_IMAGES) and move the images, or let it wait: the row is done once the watch no longer finds it"}
     elif $k == "eol" then (.title | eol_date) as $d
       | if $d < $date then {state: "new"} else {state: "held", until: $d, note: "the bot archives the version after its end of life"} end
     else {state: "new"} end

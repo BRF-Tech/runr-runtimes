@@ -8,7 +8,8 @@
 # published version past or near its end of life, a release of a tool a language image pins
 # (Maven), a framework release newer than its pin, a WebAssembly toolchain newer than its ARG and
 # a newer released series of a base image the reqs mirror pins (alpine, debian by its codename,
-# node's even majors, python, golang; not a pre-release or an odd node major)
+# node's even majors, python, golang; not a pre-release or an odd node major) and a base series
+# the catalog manifests or Dockerfiles reference past its end of life
 # are findings with the titles the weekly issue's rows have (their keys the report files' names),
 # that an image that follows its upstream or a release the language bot tested already is none,
 # and that an upstream that does
@@ -134,6 +135,18 @@ export WATCH_REQS_FILE="$tmp/mirror.sh"
 hub library/alpine 3.21 3.21.4 3.22 3.22.2 3.23 3.23.0 3.24 edge latest
 hub library/debian 12 12.12 bookworm 13 13.1 trixie 14 forky testing latest
 
+# the base images this repository's images run on or build from (WATCH_REF_DIRS: the catalog
+# manifests and the Dockerfiles): Go's run image on alpine 3.20, past its end of life (the catalog
+# of 2026-11-28 had it); PyTorch's base on python 3.12, an ARG default, supported; exec-python's
+# own version (its Dockerfile's VERSION) is the language findings', not a base series
+export WATCH_REF_DIRS="$RUNTIMES_DIR"
+mkdir -p "$RUNTIMES_DIR/go" "$RUNTIMES_DIR/python"
+printf '%s\n' 'build:' '  runImage: ghcr.io/brf-tech/runr/reqs/alpine:3.20' > "$RUNTIMES_DIR/go/runtime.yaml"
+printf '%s\n' 'ARG PYTHON=3.12' 'FROM ghcr.io/brf-tech/runr/reqs/python:${PYTHON}-slim' > "$RUNTIMES_DIR/pytorch/Dockerfile"
+printf '%s\n' 'ARG VERSION=3.10' 'FROM ghcr.io/brf-tech/runr/reqs/python:${VERSION}-slim' > "$RUNTIMES_DIR/python/Dockerfile"
+eol alpine 3.20 '"2026-04-01"'
+eol python 3.12 '"2028-10-31"'
+
 reports="$tmp/reports"
 rc=0
 cmd_watch --report="$reports" > "$tmp/out" 2>&1 || rc=$?
@@ -153,7 +166,8 @@ lang: pytorch 2.15.0 released
 lang: ruby 4.0.9 released
 lang: rust 1.99.0 released
 lang: tinygo 0.43.0 released"
-expected="base: alpine 3.23 available
+expected="base: alpine 3.20 end of life 2026-04-01
+base: alpine 3.23 available
 base: debian 13 (trixie) available
 base: node 24 available
 base: python 3.16 available
@@ -177,6 +191,13 @@ grep -qF -- '- `rust:1.95.0-slim-bookworm`' "$reports/base-debian-13.md" && grep
   && grep -qF '(`debian:13`)' "$reports/base-debian-13.md" || fail "the debian series: $(cat "$reports/base-debian-13.md")"
 grep -qF '(`node:24-slim`)' "$reports/base-node-24.md" || fail "the node series: $(cat "$reports/base-node-24.md")"
 grep -qF '✓ golang: the reqs mirror pins up to 1.25, the newest upstream is 1.25' "$tmp/out" || fail "golang follows its upstream: $(cat "$tmp/out")"
+# an end-of-life base series the catalog references: a finding with its references; a supported
+# one is none, and a language runtime's version ARG is no base series
+grep -qF 'alpine 3.20 reached its end of life on 2026-04-01' "$reports/base-alpine-3.20-eol.md" \
+  && grep -qF 'go/runtime.yaml`: `ghcr.io/brf-tech/runr/reqs/alpine:3.20`' "$reports/base-alpine-3.20-eol.md" \
+  || fail "the end of life of a catalog base: $(cat "$reports/base-alpine-3.20-eol.md" 2>/dev/null) $(cat "$tmp/out")"
+grep -qF '✓ python 3.12: supported until 2028-10-31' "$tmp/out" && ! grep -qE 'python 3\.10: (supported|no end)' "$tmp/out" \
+  || fail "the python bases: $(cat "$tmp/out")"
 echo "ok - findings: a patch release, a new version, end of life past and near, a framework release, WebAssembly toolchains, newer base-image series of the reqs mirror; no odd Node.js major, pre-release, version below the minimum or end-of-life version"
 
 # Java, .NET, Ruby and Bun as the build discovers them; a version the bot tested is the publish's

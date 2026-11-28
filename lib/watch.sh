@@ -39,6 +39,17 @@
 #                                             lib/mirror.sh): a person's decision, as an end of
 #                                             life is. Nothing is mirrored or moved by itself, and
 #                                             the language bot does not test it
+#   base: <name> <series> end of life <date>  a base-image series this repository's images run on
+#                                             or build from — a reference to the reqs mirror in a
+#                                             catalog manifest (runtimes/*/runtime.yaml: a
+#                                             runImage, a dependencies or build image) or a
+#                                             Dockerfile's base (its ARG defaults) — past its end
+#                                             of life or within WATCH_EOL_DAYS of it
+#                                             (endoflife.date: alpine, debian, nodejs, python, go):
+#                                             a person's decision, the references named. The
+#                                             language runtimes' own versions are the language
+#                                             findings' (their Dockerfiles' version ARG is not
+#                                             read); RunR's references are BRF-Tech/runr's
 #
 # The upstreams: the tags of the base images (RUNTIME_DEFS: Docker Hub, or the image's registry:
 # mcr.microsoft.com; WATCH_BASE_DEFS: Docker Hub), the published tags of ${REGISTRY}/exec-<runtime> (the patch tags <full>-r<n>
@@ -611,6 +622,98 @@ Reported by ci.sh watch."
   done
 }
 
+# The endoflife.date product of a base series (WATCH_BASE_DEFS name)
+watch_base_product() {
+  case "$1" in
+    node) echo nodejs ;;
+    golang) echo go ;;
+    *) echo "$1" ;;
+  esac
+}
+
+# watch_base_refs — "FILE<TAB>REFERENCE" of every reqs mirror image this repository's images run on
+# or build from (REFERENCE without ghcr.io/brf-tech/runr/reqs/ and its digest: alpine:3.24): the
+# literal references of the catalog manifests and Dockerfiles under WATCH_REF_DIRS (default
+# runtimes/ (RUNTIMES_DIR), wrapper/, hf-serve/; a variable tag is none), and the bases of the
+# Dockerfiles but the language runtimes' with their ARG defaults (dockerfile_bases)
+watch_base_refs() {
+  local dirs="${WATCH_REF_DIRS:-${RUNTIMES_DIR:-${SCRIPT_DIR}/runtimes} ${SCRIPT_DIR}/wrapper ${SCRIPT_DIR}/hf-serve}" dir file base rt languages
+  languages=" $(runtime_ids) "
+  for dir in $dirs; do
+    [ -d "$dir" ] || continue
+    while IFS= read -r -d '' file; do
+      grep -o -E 'ghcr\.io/brf-tech/runr/reqs/[a-z0-9._/-]+:[A-Za-z0-9._-]+[$\{]?' "$file" 2>/dev/null \
+        | grep -v -E '[$\{]$' | sed "s#^ghcr\.io/brf-tech/runr/reqs/#${file}\t#" || true
+      case "$(basename "$file")" in
+        Dockerfile*)
+          rt="$(basename "$(dirname "$file")")"
+          [[ "$languages" == *" ${rt} "* ]] && continue
+          while IFS= read -r base; do
+            case "$base" in
+              ghcr.io/brf-tech/runr/reqs/*) base="${base#ghcr.io/brf-tech/runr/reqs/}"; printf '%s\t%s\n' "$file" "${base%@*}" ;;
+            esac
+          done < <(dockerfile_bases "$file")
+          ;;
+      esac
+    done < <(find "$dir" -type f \( -name runtime.yaml -o -name 'Dockerfile*' \) -print0 | sort -z)
+  done | sed 's/@sha256:[0-9a-f]*$//' | sort -u
+}
+
+# watch_base_eol — the base-image series this repository references (watch_base_refs) against their
+# end of life: one past it or within WATCH_EOL_DAYS is a finding "base: <name> <series> end of life
+# <date>" with the references; a person moves them (the series mirrored first)
+watch_base_eol() {
+  local refs def name repo series suffix ref file img ours product eol status date days uses key rc
+  local -A where=()
+  refs="$(watch_base_refs)"
+  while IFS=$'\t' read -r file img; do
+    [ -n "$img" ] || continue
+    for def in "${WATCH_BASE_DEFS[@]}"; do
+      IFS='|' read -r name repo series suffix ref <<< "$def"
+      ours="$(sed -nE "s/.*${ref}.*/\1/p" <<< "$img" | head -n 1)"
+      [ -n "$ours" ] || continue
+      if [ "$name" = debian ]; then ours="$(watch_debian "$ours")" || continue; fi
+      key="${name}|${ours}"
+      where[$key]="${where[$key]:-}"$'\n'"- \`${file#"${SCRIPT_DIR}"/}\`: \`ghcr.io/brf-tech/runr/reqs/${img}\`"
+    done
+  done <<< "$refs"
+  if [ "${#where[@]}" = 0 ]; then
+    echo -e "  ${GREEN}✓ no base-image series referenced${NC}"
+    return 0
+  fi
+  for key in $(printf '%s\n' "${!where[@]}" | sort -V); do
+    name="${key%%|*}"
+    ours="${key#*|}"
+    product="$(watch_base_product "$name")"
+    rc=0
+    eol="$(watch_eol "$product" "$ours")" || rc=$?
+    if [ "$rc" != 0 ]; then
+      echo -e "  ${RED}✗ ${name} ${ours}: endoflife.date (${product}) cannot be read${NC}"
+      WATCH_FAILED=$((WATCH_FAILED + 1))
+      continue
+    fi
+    status="${eol%%|*}"
+    date="${eol#*|}"
+    if ! [[ "$date" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then
+      echo -e "  ${GREEN}✓ ${name} ${ours}: no end of life on endoflife.date (${eol})${NC}"
+      continue
+    fi
+    days="$(watch_days_until "$date")"
+    if [ "$days" -gt "$WATCH_EOL_DAYS" ]; then
+      echo -e "  ${GREEN}✓ ${name} ${ours}: supported until ${date}${NC}"
+      continue
+    fi
+    uses="$(sort -u <<< "${where[$key]}" | sed '/^$/d')"
+    watch_report "base-${name}-${ours}-eol" "base: ${name} ${ours} end of life ${date}" \
+"${name} ${ours} $([ "$status" = eol ] && echo "reached its end of life on ${date}" || echo "reaches its end of life on ${date}, in ${days} days") (endoflife.date), and this repository's images still run on or build from it:
+${uses}
+
+Move each reference to a supported series: mirror it first (\`REQS_IMAGES\` of \`lib/mirror.sh\`, the reqs mirror workflow), then change the manifest or Dockerfile; the publish workflow publishes the catalog and the images. The row is done once nothing here references the series. RunR's own references to the reqs mirror are BRF-Tech/runr's (its dependency bot).
+
+Reported by ci.sh watch."
+  done
+}
+
 cmd_watch() {
   local arg
   WATCH_FOUND=0
@@ -632,6 +735,8 @@ cmd_watch() {
   watch_wasm
   echo -e "${BOLD}── Base-image series of the reqs mirror ──${NC}"
   watch_bases
+  echo -e "${BOLD}── End of life of the base images this repository references ──${NC}"
+  watch_base_eol
   echo ""
   echo "${WATCH_FOUND} finding(s)."
   if [ "$WATCH_FAILED" -gt 0 ]; then
