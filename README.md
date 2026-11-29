@@ -297,11 +297,9 @@ each row's report.
   `check-e2e`). By its digest: RunR runs a version's tag as the newest patch of the signed patch
   feed, by that patch's digest in the image's repository, which the candidates' repository does
   not have (MANIFEST_UNKNOWN in the e2e cluster's registry, ImagePullBackOff on its nodes); a
-  reference by digest is never patched. RunR's shell case (`exec-ws-shell`) of releases up to 0.7.9
-  runs on the first ready HTTP function, a dotnet candidate's, whose chiseled image has no shell:
-  when that case is the suite's only failure on such a runtime, the suite counts as passed with a
-  note (`ci/lang-bot.sh shell-less`), and `check-e2e` still decides on the candidate's own cases.
-  A runtime RunR's last release does not have yet (Java, .NET, Ruby and Bun before RunR 0.6.8)
+  reference by digest is never patched. RunR's shell case (`exec-ws-shell`) runs on Python's HTTP
+  function since RunR 0.7.11 (before, on the first ready one: a dotnet candidate's, whose chiseled
+  image has no shell, so the bot let that one failure pass until 0.7.11 shipped). A runtime RunR's last release does not have yet (Java, .NET, Ruby and Bun before RunR 0.6.8)
   cannot be deployed there: the bot reports the suite as skipped, and the build and smoke test
   decide, until RunR's next release brings the runtime.
 - **A new Bun minor.** Bun supports only its newest release. When a new minor passes, the bot also
