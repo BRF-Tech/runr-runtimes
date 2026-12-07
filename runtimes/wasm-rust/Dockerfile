@@ -5,7 +5,7 @@
 # (WasmBuildService); it is never deployed as a function.
 #
 #   docker build -t ghcr.io/brf-tech/runr/exec-wasm-rust:4.1 runtimes/wasm-rust     (or: ci.sh wasm)
-ARG RUST_VERSION=1.100.0
+ARG RUST_VERSION=1.100.1
 FROM ghcr.io/brf-tech/runr/reqs/rust:${RUST_VERSION}-slim-trixie
 
 # The RUN steps only, not the image: a docker-container BuildKit builder gives them
