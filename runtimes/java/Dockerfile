@@ -3,8 +3,8 @@ ARG VERSION=25.0
 # Apache Maven, for the dependencies of a function's pom.xml (runr-deps): from Maven Central,
 # checked against its SHA-512 (the JDK image has no curl)
 FROM ghcr.io/brf-tech/runr/reqs/curl:latest AS maven
-ARG MAVEN_VERSION=3.10.2
-ARG MAVEN_SHA512=57d2db6b37e7582119137ade544557bba741b29e62109ef81539a2bdfd6d0e641fdd5d8edb014af1816d0510deac6fac8f347433b3a1aa36316ba85aa77b8119
+ARG MAVEN_VERSION=3.10.3
+ARG MAVEN_SHA512=7d3df2acfb4fd2a6e0e2bd19509e336484cc7c205e6c26bdba4cf5656a6513ee64d97e8de0350eb484b8e905c9b4b0058b9a14086293fed788599b593a3c16ff
 RUN curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 --connect-timeout 30 -o /tmp/maven.tar.gz \
       "https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/${MAVEN_VERSION}/apache-maven-${MAVEN_VERSION}-bin.tar.gz" \
     && echo "${MAVEN_SHA512}  /tmp/maven.tar.gz" | sha512sum -c - \
