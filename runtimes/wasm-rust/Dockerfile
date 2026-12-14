@@ -13,9 +13,9 @@ FROM ghcr.io/brf-tech/runr/reqs/rust:${RUST_VERSION}-slim-trixie
 # ("invalid URI") before the command runs (ci/check-dockerfiles.sh)
 ARG OTEL_SDK_DISABLED=true
 
-ARG SPIN_VERSION=4.3.0
-ARG SPIN_SHA256_AMD64=25de087b1f8443e979c8de1339e412c882dcb19eb5990c7888f9d206d0fbfa44
-ARG SPIN_SHA256_ARM64=bd2205a74f70bada243839e7bdf06f55b572b19e6f799d5369d6c4071802bc94
+ARG SPIN_VERSION=4.3.1
+ARG SPIN_SHA256_AMD64=924b80874945a90c4a58f57f4addf49440da87e9169cea954a44e96bdc6c8a7f
+ARG SPIN_SHA256_ARM64=d9e52bbd13f5b696692206cfe62e32e6a1dcdd9a563aa008e9d7b1c5c1ad8a68
 ARG TARGETARCH
 
 # download OUT URL: curl retries every error 5 times, 10 s apart; a GitHub release asset that still
