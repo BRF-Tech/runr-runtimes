@@ -13,6 +13,8 @@ versionDiscovery:
   repository: ghcr.io/brf-tech/runr/exec-bun
   image: "ghcr.io/brf-tech/runr/exec-bun:{version}"
   eol: bun
+  lifecycle:
+    "1.4": {deprecated: "2026-12-21", sunset: "2027-03-22"}
 handler:
   file: main
   function: handler
