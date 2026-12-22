@@ -38,6 +38,7 @@ wrapper_prints=1.1.0
 spin_of() { echo "spin $(sed -n 's/^ARG SPIN_VERSION=//p' "$here/runtimes/wasm-$1/Dockerfile") (8d2c1a3 2026-05-04)"; }
 spin_prints="$(spin_of rust)"
 upload_ok=1
+wasm_answer="prewarm 200"
 hf_prints=1.1.1
 hf_cuda=null
 hf_diffusers=null
@@ -72,6 +73,8 @@ docker() {
     rm) return 0 ;;
     run)
       case "$*" in
+        "run -d --name runr-smoke-wasm-go-"*) return 0 ;;
+        *"--network container:runr-smoke-wasm-go-"*) printf '%s' "$wasm_answer"; return 0 ;;
         *"--network container:"*)
           printf '%s %s' "$(answer "$current" http)" "$status"
           return 0 ;;
@@ -154,8 +157,15 @@ wasm_smoke registry.test/exec-wasm-rust:4.1 rust "$here/runtimes/wasm-rust" > "$
 spin_prints="$(spin_of exec)" upload_ok=0
 wasm_smoke registry.test/exec-wasm-exec:4.1 exec "$here/runtimes/wasm-exec" > "$tmp/out" 2>&1 && fail "wasm-exec without runr-image-upload passed"
 wasm_smoke registry.test/exec-wasm-go:4.1 go "$here/runtimes/wasm-go" > "$tmp/out" 2>&1 || fail "wasm-go needs no runr-image-upload"
-upload_ok=1
-echo "ok - wasm_smoke: the Spin CLI the Dockerfile pins; wasm-exec with its build and upload tools"
+upload_ok=1 wasm_answer=" 500" spin_prints="$(spin_of go)"
+: > "$calls"
+wasm_smoke registry.test/exec-wasm-go:4.1 go "$here/runtimes/wasm-go" > "$tmp/out" 2>&1 && fail "wasm-go: a component that traps on the request passed"
+grep -q 'docker rm -f runr-smoke-wasm-go-' "$calls" || fail "wasm-go: the container of the request stays: $(cat "$calls")"
+wasm_answer="prewarm 200"
+flags() { sed -n 's/.*\(tinygo build .*-no-debug\).*/\1/p' "$1"; }
+[ -n "$(flags "$here/runtimes/wasm-go/spin.toml")" ] && [ "$(flags "$here/runtimes/wasm-go/spin.toml")" = "$(flags "$here/runtimes/wasm-go/Dockerfile")" ] \
+  || fail "wasm-go: the prewarm build's flags are not those of spin.toml (TinyGo's cache is per flags)"
+echo "ok - wasm_smoke: the Spin CLI the Dockerfile pins; wasm-exec with its build and upload tools; wasm-go answers a request"
 
 # --- hf-serve ------------------------------------------------------------------------------------------
 hf_serve_smoke registry.test/hf-serve:1.1.1 1.1.1 cpu > "$tmp/out" 2>&1 || fail "hf-serve cpu: $(cat "$tmp/out")"

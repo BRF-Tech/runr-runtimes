@@ -61,7 +61,7 @@ COPY go.mod spin.toml ./
 COPY prewarm.go main.go
 RUN set -eu; \
     go mod tidy; \
-    tinygo build -target=wasip1 -gc=leaking -buildmode=c-shared -no-debug -o /tmp/prewarm.wasm .; \
+    tinygo build -target=wasip1 -gc=leaking -scheduler=none -buildmode=c-shared -no-debug -o /tmp/prewarm.wasm .; \
     rm -f /tmp/prewarm.wasm; \
     chmod -R a+rwX /opt/runr
 

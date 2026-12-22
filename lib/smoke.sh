@@ -15,7 +15,9 @@
 #   wrapper_smoke IMAGE VERSION           `runr-wrapper version` prints the tag's version
 #   wasm_smoke IMAGE LANG DIR             the build image runs and carries the Spin CLI its
 #                                         Dockerfile pins (SPIN_VERSION); wasm-exec also
-#                                         runr-image-upload and runr-wasm-exec
+#                                         runr-image-upload and runr-wasm-exec; wasm-go also builds
+#                                         the app it is prewarmed with (/opt/runr/go: the runtime's
+#                                         spin.toml and go.mod) and the component answers a request
 #   hf_serve_smoke IMAGE VERSION VARIANT  `version` prints the tag's version; the server's modules
 #                                         import with torch and transformers (cuda: a CUDA build of
 #                                         torch and diffusers; on the GPU where `docker run --gpus
@@ -279,6 +281,26 @@ wasm_smoke() {
     echo "  runr-image-upload version: ${out}"
     docker run --rm --entrypoint sh "$image" -c 'command -v runr-wasm-exec' >/dev/null 2>&1 \
       || { echo -e "  ${RED}runr-wasm-exec not found${NC}"; rc=1; }
+  fi
+  if [ "$lang" = go ] && [ "$rc" = 0 ]; then
+    # built is not working: with TinyGo 0.44.0 every request of a component that built trapped
+    local name="runr-smoke-wasm-go-$$"
+    docker pull -q "$SMOKE_CURL_IMAGE" >/dev/null 2>&1 || true
+    if docker run -d --name "$name" --entrypoint sh "$image" \
+        -c 'cd /opt/runr/go && spin build && exec spin up --listen 127.0.0.1:8080' >/dev/null; then
+      out=$(docker run --rm --network "container:${name}" "$SMOKE_CURL_IMAGE" \
+        -s --retry "$((SMOKE_TIMEOUT / 2))" --retry-delay 2 --retry-connrefused --max-time 60 \
+        -w ' %{http_code}' http://127.0.0.1:8080/smoke) || rc=1
+    else
+      rc=1
+    fi
+    echo "  http:     ${out}"
+    if [ "$rc" != 0 ] || [ "$out" != "prewarm 200" ]; then
+      echo -e "  ${RED}the component does not answer the request${NC}"
+      docker logs --tail 40 "$name" 2>&1 | sed 's/^/  | /' || true
+      rc=1
+    fi
+    docker rm -f "$name" >/dev/null 2>&1 || true
   fi
   if [ "$rc" != 0 ]; then
     echo -e "  ${RED}✗ smoke test of ${image} failed${NC}"
