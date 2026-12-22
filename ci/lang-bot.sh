@@ -68,6 +68,11 @@
 #       package for a moment (runs 43823418468 and 45137748730: the first candidate of exec-go,
 #       exec-nodejs, exec-dotnet and exec-bun). Prints the candidate by digest,
 #       REPOSITORY@sha256:… (crane digest), the reference the catalog takes
+#   ci/lang-bot.sh pull IMAGE
+#       docker pull of a candidate for RunR's e2e, twice more after a pause (LANG_PULL_PAUSE
+#       seconds, default 20) when the download breaks off: a layer comes from GHCR's file server,
+#       which reset the connection in run 47786162863 (tinygo 0.45.0, "failed to copy: … connection
+#       reset by peer") before the e2e began
 #   ci/lang-bot.sh catalog RUNR RUNTIME VERSION IMAGE
 #       a checkout of BRF-Tech/runr (RUNR) offers RUNTIME at VERSION alone, with IMAGE (its
 #       built-in catalog api/resources/runtimes/builtin.json), and no other runtime but Python
@@ -77,7 +82,11 @@
 #       digest in the image's repository (RuntimePatches::resolve), and the published version's
 #       patch is no image of the candidates' repository (runs 43823418468, 45137748730: every
 #       version published already failed on MANIFEST_UNKNOWN), while a reference by digest is
-#       never patched. Exit 3: RunR's catalog has no RUNTIME (a release before the runtime's)
+#       never patched. For a candidate of Python, the version RunR's cluster migration case names in
+#       its source (E2eTestMigrationTrait: 3.12 up to RunR 0.7.18) is offered next to it, as
+#       published and not the default: the xaas and faas cases deploy a runtime's default version
+#       only, and the case could not create its project without it (run 49315459029: python 3.14.11
+#       and 3.15.3). Exit 3: RunR's catalog has no RUNTIME (a release before the runtime's)
 #   ci/lang-bot.sh check-e2e RESULTS.md RUNTIME VERSION [--ml]
 #       the e2e's results show the xaas cases of RUNTIME at VERSION (--ml: its ML case), and none
 #       of them failed
@@ -642,9 +651,20 @@ cmd_push() {
   return 1
 }
 
+cmd_pull() {
+  local image="${1:?usage: lang-bot.sh pull IMAGE}" attempt
+  for attempt in 1 2 3; do
+    if docker pull -q "$image"; then return 0; fi
+    [ "$attempt" = 3 ] || { echo "${image}: the pull failed (attempt ${attempt} of 3), again in ${LANG_PULL_PAUSE:-20}s" >&2; sleep "${LANG_PULL_PAUSE:-20}"; }
+  done
+  echo "${image}: the pull failed 3 times" >&2
+  return 1
+}
+
 cmd_catalog() {
   local runr="${1:?usage: lang-bot.sh catalog RUNR RUNTIME VERSION IMAGE}" runtime="${2:?}" version="${3:?}" image="${4:?}"
   local catalog="${runr}/api/resources/runtimes/builtin.json" env="${runr}/api/.env.docker" out
+  local migration="${runr}/api/app/Console/Commands/Concerns/E2eTestMigrationTrait.php" pinned=""
   [[ "$image" =~ ^[^@]+@sha256:[0-9a-f]{64}$ ]] || {
     echo "${image}: the candidate is named by its digest (REPOSITORY@sha256:…, lang-bot.sh push); RunR runs a tag as the published version's newest patch" >&2
     return 1
@@ -652,11 +672,18 @@ cmd_catalog() {
   [ -f "$catalog" ] || { echo "no ${catalog}" >&2; return 1; }
   jq -e --arg r "$runtime" '.runtimes | (if type == "array" then .[] else .[] end) | select(.id == $r)' "$catalog" >/dev/null \
     || { echo "${catalog} has no runtime ${runtime}" >&2; return 3; }
+  # the Python version RunR's cluster migration case names, next to a Python candidate of another one
+  if [ "$runtime" = python ] && [ -f "$migration" ]; then
+    pinned="$(sed -nE "s/.*'runtime' => 'python', 'runtime_version' => '([0-9]+\.[0-9]+)'.*/\1/p" "$migration" | head -n 1)"
+    [ "$pinned" != "$version" ] || pinned=""
+  fi
   out="$(mktemp)"
-  jq --arg r "$runtime" --arg v "$version" --arg i "$image" '
+  jq --arg r "$runtime" --arg v "$version" --arg i "$image" --arg p "$pinned" --arg pi "ghcr.io/brf-tech/runr/exec-${runtime}:${pinned}" '
+    def offered: del(.versionDiscovery)
+      | .versions = ([{version: $v, image: $i, default: true}] + (if $p == "" then [] else [{version: $p, image: $pi, default: false}] end));
     .runtimes |= (if type == "array"
-      then map(if .id == $r then (del(.versionDiscovery) | .versions = [{version: $v, image: $i, default: true}]) else . end)
-      else with_entries(if .value.id == $r then .value |= (del(.versionDiscovery) | .versions = [{version: $v, image: $i, default: true}]) else . end)
+      then map(if .id == $r then offered else . end)
+      else with_entries(if .value.id == $r then .value |= offered else . end)
       end)' "$catalog" > "$out"
   cat "$out" > "$catalog"
   rm -f -- "$out"
@@ -1273,6 +1300,7 @@ case "$command" in
   deprecate-one) cmd_deprecate_one "$@" ;;
   lifecycle) cmd_lifecycle "$@" ;;
   push) cmd_push "$@" ;;
+  pull) cmd_pull "$@" ;;
   catalog) cmd_catalog "$@" ;;
   check-e2e) cmd_check_e2e "$@" ;;
   upstream) cmd_upstream "$@" ;;

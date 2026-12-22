@@ -299,7 +299,10 @@ each row's report.
   not have (MANIFEST_UNKNOWN in the e2e cluster's registry, ImagePullBackOff on its nodes); a
   reference by digest is never patched. RunR's shell case (`exec-ws-shell`) runs on Python's HTTP
   function since RunR 0.7.11 (before, on the first ready one: a dotnet candidate's, whose chiseled
-  image has no shell, so the bot let that one failure pass until 0.7.11 shipped). A runtime RunR's last release does not have yet (Java, .NET, Ruby and Bun before RunR 0.6.8)
+  image has no shell, so the bot let that one failure pass until 0.7.11 shipped). Next to a Python
+  candidate, the version RunR's cluster migration case names (3.12 up to RunR 0.7.18) is offered as
+  published, not as the default: that case could not create its project without it. A runtime
+  RunR's last release does not have yet (Java, .NET, Ruby and Bun before RunR 0.6.8)
   cannot be deployed there: the bot reports the suite as skipped, and the build and smoke test
   decide, until RunR's next release brings the runtime.
 - **A new Bun minor.** Bun supports only its newest release. When a new minor passes, the bot also
@@ -341,7 +344,8 @@ each row's report.
   (wasm-exec's C and Q cases) for spin, tinygo, wasi-sdk, wasm-tools and zig. For Spin they also
   show whether RunR's Spin shim runs what the new Spin CLI builds. RunR's e2e has no case of
   wasm-go and wasm-python: for componentize-py and spin-sdk, and for wasm-go's TinyGo, the smoke
-  test decides. The images keep their version, so RunR moves nothing.
+  test decides. A candidate's pull that breaks off is made again (`ci/lang-bot.sh pull`, three
+  times at most). The images keep their version, so RunR moves nothing.
 - **Green:** the bot commits on `main` as a fast-forward (`git push origin HEAD:refs/heads/main`,
   never forced), as `Burak Faruk ŞAHİN <19393636+brkfun@users.noreply.github.com>`, each commit
   marked as the bot's by its trailer `RunR-Lang-Bot: <name> <version>` (as BRF-Tech/runr's

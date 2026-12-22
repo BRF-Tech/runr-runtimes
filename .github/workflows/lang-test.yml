@@ -418,7 +418,8 @@ jobs:
               git -C runr diff --stat ;;
             wasm)
               while read -r candidate published; do
-                docker pull -q "$candidate"
+                # again when the download breaks off
+                bash runtimes-repo/ci/lang-bot.sh pull "$candidate"
                 docker tag "$candidate" "$published"
               done < "$RUNNER_TEMP/build/candidates"
               echo "RUNTIME_IMAGES_LOCAL=1" >> "$GITHUB_ENV" ;;

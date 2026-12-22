@@ -380,6 +380,22 @@ bash "$bot" catalog "$runr" python 3.16 "ghcr.io/brf-tech/runr/candidates/exec-p
   || fail "the catalog: $(jq -c .runtimes.python "$runr/api/resources/runtimes/builtin.json")"
 jq -e '.runtimes.nodejs.versionDiscovery' "$runr/api/resources/runtimes/builtin.json" >/dev/null || fail "another runtime changed"
 grep -qxF 'EXECUTOR_RUNTIMES=python' "$runr/api/.env.docker" || fail "EXECUTOR_RUNTIMES: $(cat "$runr/api/.env.docker")"
+# the Python version RunR's cluster migration case names (3.12 up to RunR 0.7.18: run 49315459029) is
+# offered next to a Python candidate of another version, as published, never the default
+migration="$runr/api/app/Console/Commands/Concerns/E2eTestMigrationTrait.php"
+mkdir -p "${migration%/*}"
+echo "            ['service_type' => 'xaas', 'runtime' => 'python', 'runtime_version' => '3.12', 'trigger_type' => 'http']," > "$migration"
+python_versions() { jq -c '[.runtimes.python.versions[] | [.version, .image, .default]]' "$runr/api/resources/runtimes/builtin.json"; }
+for v in 3.16 3.12; do
+  bash "$bot" catalog "$runr" python "$v" "ghcr.io/brf-tech/runr/candidates/exec-python@${cand_digest}" || fail "catalog python ${v}"
+  want="[\"${v}\",\"ghcr.io/brf-tech/runr/candidates/exec-python@${cand_digest}\",true]"
+  [ "$v" = 3.12 ] || want="${want},[\"3.12\",\"ghcr.io/brf-tech/runr/exec-python:3.12\",false]"
+  [ "$(python_versions)" = "[${want}]" ] || fail "python ${v} next to the migration case's: $(python_versions)"
+done
+# a RunR whose case names no version: the candidate alone
+echo "            ['service_type' => 'xaas', 'runtime' => 'python', 'trigger_type' => 'http']," > "$migration"
+bash "$bot" catalog "$runr" python 3.16 "ghcr.io/brf-tech/runr/candidates/exec-python@${cand_digest}" || fail "catalog"
+[ "$(python_versions)" = "[[\"3.16\",\"ghcr.io/brf-tech/runr/candidates/exec-python@${cand_digest}\",true]]" ] || fail "no version in the migration case: $(python_versions)"
 cp "$runr/api/resources/runtimes/builtin.json" "$tmp/builtin.json"
 for ref in ghcr.io/brf-tech/runr/candidates/exec-nodejs:24.23.0 "ghcr.io/brf-tech/runr/candidates/exec-nodejs:24.23.0@sha256:1234"; do
   rc=0; out="$(bash "$bot" catalog "$runr" nodejs 24.23 "$ref" 2>&1)" || rc=$?
@@ -415,7 +431,7 @@ rc=0; bash "$bot" runr-pins "$runr" wasm-rust >/dev/null || rc=$?
 [ "$rc" = 2 ] || fail "runr-pins of a pinned runtime: exit ${rc}"
 rc=0; bash "$bot" runr-pins "$runr" ruby >/dev/null || rc=$?
 [ "$rc" = 3 ] || fail "runr-pins of a runtime RunR's release does not have: exit ${rc}"
-echo "ok - RunR: the catalog offers the candidate alone, by its digest (never a tag), the e2e check finds its cases (an ML runtime's ML case) and failures, a discovered runtime has no pins"
+echo "ok - RunR: the catalog offers the candidate alone, by its digest (never a tag), next to Python's the version RunR's migration case names, the e2e check finds its cases (an ML runtime's ML case) and failures, a discovered runtime has no pins"
 
 # --- the candidate's push ---------------------------------------------------------------------------
 # docker and crane on PATH answer as the registry did: GHCR refused the first push of a new package
@@ -439,6 +455,21 @@ rc=0; PUSH_DENIALS=3 push ghcr.io/brf-tech/runr/candidates/exec-bun:1.4.5 >/dev/
 [ "$(push localhost:5000/runr/candidates/exec-go:1.27.4 2>/dev/null)" = "localhost:5000/runr/candidates/exec-go@sha256:$(printf '%064d' 5)" ] || fail "push with a port"
 push localhost:5000/runr/candidates/exec-go >/dev/null 2>&1 && fail "push without a tag"
 echo "ok - the candidate's push: again after GHCR refused it (three times at most), named by its digest"
+
+# --- the candidate's pull ---------------------------------------------------------------------------
+# GHCR's file server reset the connection in the middle of a layer (run 47786162863, tinygo 0.45.0)
+printf '%s\n' '#!/usr/bin/env bash' 'echo "docker $*" >> "$PULL_LOG"' \
+  '[ "$(grep -c "^docker pull" "$PULL_LOG")" -gt "${PULL_RESETS:-0}" ] || { echo "failed to copy: read: connection reset by peer" >&2; exit 1; }' 'echo "$3"' > "$fakebin/docker"
+candidate=ghcr.io/brf-tech/runr/candidates/exec-wasm-go:4.1-tinygo-0.45.0
+for resets in 0 2 3; do
+  : > "$tmp/pull.log"
+  rc=0; PATH="$fakebin:$PATH" PULL_LOG="$tmp/pull.log" PULL_RESETS="$resets" LANG_PULL_PAUSE=0 bash "$bot" pull "$candidate" >/dev/null 2>"$tmp/pull.err" || rc=$?
+  want="0 $((resets + 1))"; [ "$resets" -lt 3 ] || want="1 3"
+  [ "${rc} $(grep -cxF "docker pull -q ${candidate}" "$tmp/pull.log")" = "$want" ] || fail "${resets} broken pulls: exit ${rc} $(cat "$tmp/pull.log" "$tmp/pull.err")"
+done
+grep -qF 'the pull failed 3 times' "$tmp/pull.err" || fail "three broken pulls: $(cat "$tmp/pull.err")"
+grep -qF 'lang-bot.sh pull "$candidate"' "$here/.github/workflows/lang-test.yml" || fail "lang-test.yml pulls a candidate without the retry"
+echo "ok - the candidate's pull: again after the download broke off, three times at most"
 
 # --- an upstream outage -------------------------------------------------------------------------------
 # what the run of 2026-11-09 showed: helm's chart from GitHub in RunR's e2e, wasi-sdk in a RUN step
