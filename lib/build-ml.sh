@@ -125,7 +125,16 @@ PY
       ;;
     tensorflow)
       cat > "${tmp}/main.py" <<'PY'
+from importlib.metadata import version
+
 import tensorflow as tf
+
+
+def cuda():
+    # TensorFlow 2.22 no longer names its CUDA version: the CUDA 12 runtime wheel's then
+    if not tf.test.is_built_with_cuda():
+        return None
+    return tf.sysconfig.get_build_info().get("cuda_version") or version("nvidia-cuda-runtime-cu12")
 
 
 def handler(event, context):
@@ -133,7 +142,7 @@ def handler(event, context):
     product = tf.matmul(x, x)
     return {"statusCode": 200, "body": {
         "runtime": "tensorflow", "version": tf.__version__,
-        "cuda": tf.sysconfig.get_build_info().get("cuda_version"),
+        "cuda": cuda(),
         "gpus": len(tf.config.list_physical_devices("GPU")), "device": product.device,
         "mean": float(tf.reduce_mean(x).numpy()), "matmul": float(tf.reduce_sum(product).numpy()),
         "trigger": event.get("trigger", "http"),

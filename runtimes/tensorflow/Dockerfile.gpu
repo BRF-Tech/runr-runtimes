@@ -11,7 +11,8 @@ ARG VERSION=2.21
 WORKDIR /app
 
 # As in the CPU image (Dockerfile); the build checks that TensorFlow is a CUDA 12 build (a GPU is
-# not needed for that).
+# not needed for that). TensorFlow 2.22 no longer names its CUDA version (cuda_version of
+# get_build_info): then it is the CUDA 12 runtime wheel's, which its and-cuda extra requires.
 #
 # TensorFlow opens the CUDA libraries by soname, through its RUNPATH, which does not list every
 # library directory of the NVIDIA wheels (TensorFlow 2.21's libtensorflow_framework.so.2 lacks
@@ -49,8 +50,8 @@ RUN --mount=type=bind,source=requirements-cuda.txt,target=/tmp/requirements-cuda
       case "${lib##*/}" in *.so.*.*) if printf '%s\n' "$files" | grep -qxF "$(readlink -f "$lib")"; then continue; fi ;; esac; \
       echo "${lib} is not in the loader cache" >&2; exit 1; \
     done && \
-    TF_CPP_MIN_LOG_LEVEL=2 python -B -c "import sys, tensorflow as tf, keras, numpy, scipy, pandas, matplotlib, sklearn; \
-v = tf.__version__; cuda = tf.sysconfig.get_build_info().get('cuda_version', ''); print('tensorflow', v, 'cuda', cuda); \
+    TF_CPP_MIN_LOG_LEVEL=2 python -B -c "import sys, tensorflow as tf, keras, numpy, scipy, pandas, matplotlib, sklearn; from importlib.metadata import version; \
+v = tf.__version__; cuda = tf.sysconfig.get_build_info().get('cuda_version') or version('nvidia-cuda-runtime-cu12'); print('tensorflow', v, 'cuda', cuda); \
 sys.exit(0 if v.startswith('${VERSION}.') and tf.test.is_built_with_cuda() and cuda.startswith('12.') else 'tensorflow ' + v + ' is not a CUDA 12 build of ${VERSION}')"
 
 COPY --from=runtime-python server.py runner.py entrypoint.sh ./
