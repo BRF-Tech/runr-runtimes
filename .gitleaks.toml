@@ -12,3 +12,10 @@ paths = [
   '''_test\.go$''',
   '''(^|/)hf-serve/tests/''',
 ]
+
+[[allowlists]]
+description = "The row keys of the language bot's tests: a name and its version (python-3.16)"
+condition = "AND"
+paths = ['''(^|/)test/lang_bot_test\.sh$''']
+regexTarget = "line"
+regexes = ['''"key": "[a-z][a-z-]*-[0-9]+(\.[0-9]+)+", "title": "''']
