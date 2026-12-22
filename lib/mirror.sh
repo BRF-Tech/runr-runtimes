@@ -89,7 +89,7 @@ REQS_IMAGES=(
   #    shim's Rust toolchain (runtime/wasm-shim-spin of BRF-Tech/runr, pinned by digest);
   #    python:3.13-slim-bookworm is RunR's sandbox CLI test's (SANDBOX_CLI_PYTHON_IMAGE of
   #    runtime/lib/test-sandbox-api.sh) ──
-  "tinygo:0.44.0|tinygo/tinygo:0.44.0"
+  "tinygo:0.45.0|tinygo/tinygo:0.45.0"
   "node:22-trixie-slim|node:22-trixie-slim"
   "python:3.13-slim-trixie|python:3.13-slim-trixie"
   "rust:1.100.1-slim-trixie|rust:1.100.1-slim-trixie"
