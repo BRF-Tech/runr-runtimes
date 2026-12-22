@@ -244,12 +244,32 @@ out="$(bash "$bot" wasm-bump rust "$new_rust")" || fail "wasm-bump rust: ${out}"
 grep -qxF "  \"rust:${new_rust}-slim-trixie|rust:${new_rust}-slim-trixie\"" "$repo/lib/mirror.sh" && ! grep -qF "\"rust:${old_rust}-slim-trixie|" "$repo/lib/mirror.sh" \
   || fail "rust's mirror line: $(grep 'rust:' "$repo/lib/mirror.sh")"
 [ "$(grep -c '"rust:' "$repo/lib/mirror.sh")" = "$(grep -c '"rust:' "$here/lib/mirror.sh")" ] || fail "rust's other mirror lines changed"
+# spin-sdk and componentize-py: the SDK's PyPI page names the componentize-py its bindings are
+# generated with. Another minor is held (exit 4, nothing moves), a patch of it moves, a new SDK
+# brings the one it names; without the page nothing moves (exit 2)
+sdk_old="$(arg_of wasm-python SPIN_SDK_VERSION)" cpy_old="$(arg_of wasm-python COMPONENTIZE_PY_VERSION)"
+cpy_minor="$(cut -d. -f1,2 <<<"$cpy_old")" cpy_next="$(cut -d. -f1 <<<"$cpy_old").$(($(cut -d. -f2 <<<"$cpy_old") + 1)).0"
+sdk_page() { jq -nc --arg d "Install: pip install componentize-py==$1 spin-sdk==5.0.0 mypy==1.8.0" '{info: {description: $d}}'; }
+before="$(sha256sum < "$repo/runtimes/wasm-python/Dockerfile")"
+rc=0; bash "$bot" wasm-bump componentize-py "$cpy_next" >/dev/null 2>&1 || rc=$?
+[ "$rc" = 2 ] || fail "componentize-py without the SDK's page: exit ${rc}"
+fx "https://pypi.org/pypi/spin-sdk/${sdk_old}/json" "$(sdk_page "$cpy_old")"
+rc=0; out="$(bash "$bot" wasm-bump componentize-py "$cpy_next" 2>&1)" || rc=$?
+[ "$rc" = 4 ] && [[ "$out" == "held: spin-sdk ${sdk_old} is built with componentize-py ${cpy_old} "* ]] && [ "$(sha256sum < "$repo/runtimes/wasm-python/Dockerfile")" = "$before" ] \
+  || fail "componentize-py ${cpy_next}: exit ${rc}, ${out}"
+out="$(bash "$bot" wasm-bump componentize-py "${cpy_minor}.99")" || fail "a patch of componentize-py: ${out}"
+[ "$(jq -c '[.pin, .images]' <<<"$out")" = "[\"componentize-py ${cpy_minor}.99 (was ${cpy_old})\",[\"wasm-python\"]]" ] || fail "a patch of componentize-py: ${out}"
+sdk_new="$(next "$sdk_old")"
+fx "https://pypi.org/pypi/spin-sdk/${sdk_new}/json" "$(sdk_page "$cpy_next")"
+out="$(bash "$bot" wasm-bump spin-sdk "$sdk_new")" || fail "wasm-bump spin-sdk: ${out}"
+[ "$(jq -r .pin <<<"$out")|$(arg_of wasm-python SPIN_SDK_VERSION)|$(arg_of wasm-python COMPONENTIZE_PY_VERSION)" = "spin-sdk ${sdk_new} (was ${sdk_old}), componentize-py ${cpy_next} (was ${cpy_minor}.99)|${sdk_new}|${cpy_next}" ] \
+  || fail "spin-sdk with its componentize-py: ${out}"
 # a download it cannot check (no fixture) changes nothing; a tool it does not know is refused
 before="$(cat "$repo"/runtimes/wasm-*/Dockerfile | sha256sum)"
 rc=0; bash "$bot" wasm-bump wasi-sdk 35 >/dev/null 2>&1 || rc=$?
 [ "$rc" = 2 ] && [ "$(cat "$repo"/runtimes/wasm-*/Dockerfile | sha256sum)" = "$before" ] || fail "wasi-sdk without its checksums: exit ${rc}"
 bash "$bot" wasm-bump python 3.16.0 >/dev/null 2>&1 && fail "wasm-bump of a language"
-echo "ok - a toolchain bump: its ARG in every image that has it with the checksums of its downloads, the mirrored base image of tinygo and rust, nothing without a checksum"
+echo "ok - a toolchain bump: its ARG in every image that has it with the checksums of its downloads, the mirrored base image of tinygo and rust, nothing without a checksum; componentize-py held while the pinned spin-sdk names another minor, moved with a new spin-sdk"
 
 # --- a tool of a language image ---------------------------------------------------------------------
 sha512() { printf '%s\n' "$1" | sha512sum | cut -d' ' -f1; }

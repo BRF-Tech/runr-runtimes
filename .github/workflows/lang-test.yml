@@ -263,14 +263,22 @@ jobs:
           bash ci/lang-bot.sh push "$image" > "$RUNNER_TEMP/result/image"
           echo "$RUNTIME" > "$RUNNER_TEMP/result/images"
       # a WebAssembly toolchain: the ARG and its checksums moved, a new base image mirrored first, the
-      # images that have it built, smoke-tested and pushed as candidates
+      # images that have it built, smoke-tested and pushed as candidates. A componentize-py the pinned
+      # spin-sdk is not built with is held (wasm-bump exit 4): nothing built, its row held
       - name: Move the toolchain, build, smoke test and push the candidates (WebAssembly)
         if: matrix.kind == 'wasm'
         run: |
           exec > >(tee -a "$RUNNER_TEMP/build.log") 2>&1
           set -o pipefail
           mkdir -p "$RUNNER_TEMP/result"
-          bash ci/lang-bot.sh wasm-bump "$RUNTIME" "$FULL" > "$RUNNER_TEMP/bump.json"
+          rc=0
+          bash ci/lang-bot.sh wasm-bump "$RUNTIME" "$FULL" > "$RUNNER_TEMP/bump.json" 2> "$RUNNER_TEMP/bump.err" || rc=$?
+          cat "$RUNNER_TEMP/bump.err"
+          if [ "$rc" = 4 ]; then
+            cp "$RUNNER_TEMP/bump.err" "$RUNNER_TEMP/result/held"
+            exit 0
+          fi
+          [ "$rc" = 0 ] || exit "$rc"
           jq -r .pin "$RUNNER_TEMP/bump.json" | tee "$RUNNER_TEMP/result/pin"
           git diff > "$RUNNER_TEMP/result/pin.patch"
           for name in $(jq -r '.mirror[]' "$RUNNER_TEMP/bump.json"); do
