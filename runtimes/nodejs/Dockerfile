@@ -3,7 +3,8 @@ ARG VERSION=22
 # OpenTelemetry auto-instrumentation, copied to /app/otel below. npm runs on the build host's
 # platform, never emulated: under QEMU npm of the linux/arm64 image died now and then with
 # "uncaught target signal 4 (Illegal instruction)". The packages are JavaScript only, the same
-# tree on every platform; the step fails when one brings a native binary.
+# tree on every platform; the step fails when one brings a native binary, or when register.js, which
+# loads the instrumentation wherever the package keeps its entry point, does not load.
 # npm's logs and Node's compile cache (/tmp/node-compile-cache) stay in this stage: they differ in
 # every build, and the build is reproducible (the same sources and base give the same image:
 # lib/patch.sh). OTEL=0 builds without the packages.
@@ -14,7 +15,9 @@ RUN mkdir -p /app/otel && cd /app/otel \
       npm init -y >/dev/null \
       && npm install --omit=dev --no-audit --no-fund @opentelemetry/api @opentelemetry/auto-instrumentations-node \
       && native="$(find . -type f \( -name '*.node' -o -name '*.so' -o -name '*.so.*' \))" \
-      && { [ -z "$native" ] || { echo "native binaries, not for every platform: ${native}" >&2; exit 1; }; }; \
+      && { [ -z "$native" ] || { echo "native binaries, not for every platform: ${native}" >&2; exit 1; }; } \
+      && echo "require('@opentelemetry/auto-instrumentations-node/register');" > register.js \
+      && OTEL_SDK_DISABLED=true node --require ./register.js -e 0; \
     fi
 
 FROM ghcr.io/brf-tech/runr/reqs/node:${VERSION}-slim
