@@ -1,20 +1,30 @@
 ARG VERSION=22
+
+# OpenTelemetry auto-instrumentation, copied to /app/otel below. npm runs on the build host's
+# platform, never emulated: under QEMU npm of the linux/arm64 image died now and then with
+# "uncaught target signal 4 (Illegal instruction)". The packages are JavaScript only, the same
+# tree on every platform; the step fails when one brings a native binary.
+# npm's logs and Node's compile cache (/tmp/node-compile-cache) stay in this stage: they differ in
+# every build, and the build is reproducible (the same sources and base give the same image:
+# lib/patch.sh). OTEL=0 builds without the packages.
+FROM --platform=$BUILDPLATFORM ghcr.io/brf-tech/runr/reqs/node:${VERSION}-slim AS otel
+ARG OTEL=1
+RUN mkdir -p /app/otel && cd /app/otel \
+    && if [ "$OTEL" = "1" ]; then \
+      npm init -y >/dev/null \
+      && npm install --omit=dev --no-audit --no-fund @opentelemetry/api @opentelemetry/auto-instrumentations-node \
+      && native="$(find . -type f \( -name '*.node' -o -name '*.so' -o -name '*.so.*' \))" \
+      && { [ -z "$native" ] || { echo "native binaries, not for every platform: ${native}" >&2; exit 1; }; }; \
+    fi
+
 FROM ghcr.io/brf-tech/runr/reqs/node:${VERSION}-slim
 
 WORKDIR /app
 
-# OpenTelemetry auto-instrumentation in /app/otel, loaded only when RunR switches tracing on for a
-# project (RUNR_OTEL_AUTO=1 → entrypoint.sh adds it to NODE_OPTIONS; OTEL_NODE_ENABLED_INSTRUMENTATIONS
-# limits it to the instrumentations RunR selects). OTEL=0 builds without it.
-# npm's logs and Node's compile cache (/tmp/node-compile-cache) are removed: they differ in every
-# build, and the build is reproducible (the same sources and base give the same image: lib/patch.sh).
-ARG OTEL=1
-RUN if [ "$OTEL" = "1" ]; then \
-      mkdir -p /app/otel && cd /app/otel && npm init -y >/dev/null \
-      && npm install --omit=dev --no-audit --no-fund @opentelemetry/api @opentelemetry/auto-instrumentations-node \
-      && npm cache clean --force \
-      && rm -rf /root/.npm /tmp/node-compile-cache; \
-    fi
+# Loaded only when RunR switches tracing on for a project (RUNR_OTEL_AUTO=1 → entrypoint.sh adds
+# it to NODE_OPTIONS; OTEL_NODE_ENABLED_INSTRUMENTATIONS limits it to the instrumentations RunR
+# selects).
+COPY --from=otel /app/otel ./otel
 
 COPY server.js runner.js entrypoint.sh ./
 RUN chmod +x entrypoint.sh
