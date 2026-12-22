@@ -39,9 +39,11 @@ REQS_IMAGES=(
   # ── Utility (Knative pods, init containers, sidecars, CaaS test image) ──
   "alpine:3.20|alpine:3.20"
   "alpine:3.21|alpine:3.21"
-  # the newest Alpine series (3.24, 2026-11), ready for RunR's references to it (its utility
-  # images name 3.20 and 3.21: BRF-Tech/runr moves them)
+  # Alpine 3.24, the run image of the Go functions (runtimes/go/runtime.yaml), and the newest series
+  # (3.25, 2026-12), mirrored before anything moves to it (RunR's utility images name 3.20 and 3.21:
+  # BRF-Tech/runr moves them)
   "alpine:3.24|alpine:3.24"
+  "alpine:3.25|alpine:3.25"
   "redis:7-alpine|redis:7-alpine"
   "caddy:2-alpine|caddy:2-alpine"
   "curl:latest|curlimages/curl:latest"
