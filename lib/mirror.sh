@@ -39,9 +39,8 @@ REQS_IMAGES=(
   # ── Utility (Knative pods, init containers, sidecars, CaaS test image) ──
   "alpine:3.20|alpine:3.20"
   "alpine:3.21|alpine:3.21"
-  # Alpine 3.24, the run image of the Go functions (runtimes/go/runtime.yaml), and the newest series
-  # (3.25, 2026-12), mirrored before anything moves to it (RunR's utility images name 3.20 and 3.21:
-  # BRF-Tech/runr moves them)
+  # Alpine 3.25 (2026-12), the run image of the Go functions (runtimes/go/runtime.yaml) and of RunR's
+  # utility images; 3.24, which the Go functions ran on before and earlier RunR releases still name
   "alpine:3.24|alpine:3.24"
   "alpine:3.25|alpine:3.25"
   "redis:7-alpine|redis:7-alpine"
@@ -52,6 +51,8 @@ REQS_IMAGES=(
 
   # ── Region ingress: the image of the pinned Traefik chart (KnativeConstants::TRAEFIK_IMAGE), and
   #    the ones before it, which regions run until region:reconcile moves them ──
+  "traefik:v3.8.3|traefik:v3.8.3"
+  "traefik:v3.8.2|traefik:v3.8.2"
   "traefik:v3.8.0|traefik:v3.8.0"
   "traefik:v3.7.18|traefik:v3.7.18"
   "traefik:v3.7.17|traefik:v3.7.17"
