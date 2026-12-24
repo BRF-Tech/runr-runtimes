@@ -140,6 +140,19 @@ current=ruby
 runtime_smoke registry.test/exec-ruby:3.4 ruby 3.4 > "$tmp/out" 2>&1 && fail "a runtime without a smoke handler passed"
 echo "ok - runtime_smoke: handler in /app/code, http from a curl container, schedule run, each value checked"
 
+# --- Blood: its tag is the full version, it builds and runs without a network ------------------------
+lang_version=0.0.22 sum=42 status=200 schedule_trigger=schedule
+smoke blood 0.0.22 || { cat "$tmp/out"; fail "blood: a working image failed"; }
+[ "$SMOKE_FULL_VERSION" = 0.0.22 ] || fail "blood: SMOKE_FULL_VERSION=${SMOKE_FULL_VERSION}"
+[ "$(grep -c "^copied main.blood$" "$calls")" = 2 ] || fail "blood: main.blood not copied into both containers"
+[ "$(grep -c '^docker create .* --network none .*registry.test/exec-blood:0.0.22$' "$calls")" = 2 ] \
+  || fail "blood: built with a network: $(grep '^docker create' "$calls")"
+lang_version=0.0.21
+smoke blood 0.0.22 && fail "blood: another version passed"
+lang_version=0.0.220
+smoke blood 0.0.22 && fail "blood: a version that only starts like the tag passed"
+echo "ok - runtime_smoke of Blood: a full version as the tag, no network"
+
 # --- the wrapper ---------------------------------------------------------------------------------
 wrapper_smoke registry.test/wrapper:1.1.0 1.1.0 > "$tmp/out" 2>&1 || fail "wrapper: $(cat "$tmp/out")"
 wrapper_prints=1.0.9

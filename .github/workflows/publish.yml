@@ -24,7 +24,7 @@ on:
   workflow_dispatch:
     inputs:
       images:
-        description: 'Images: keys of ci/images.sh (python nodejs go php java dotnet ruby bun wrapper wasm-rust wasm-go wasm-js wasm-python wasm-exec pytorch tensorflow hf-serve), "cpu" (all of them) or "languages"'
+        description: 'Images: keys of ci/images.sh (python nodejs go php java dotnet ruby bun blood wrapper wasm-rust wasm-go wasm-js wasm-python wasm-exec pytorch tensorflow hf-serve), "cpu" (all of them) or "languages"'
         required: true
         default: languages
       catalog:

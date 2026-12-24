@@ -1,0 +1,51 @@
+# Built-in runtime: Blood (https://github.com/anomalyco/blood), experimental. Compiled: every version
+# is built offline into one static program together with RunR's HTTP server (runr.blood, in the image)
+# and runs on plain Alpine. Blood is before 1.0 and changes from release to release, so a version is
+# Blood's full version, and new ones are added by hand (README.md): the language bot has no part in it.
+apiVersion: runr.sh/v1
+kind: Runtime
+id: blood
+name: Blood (experimental)
+description: "Blood compiled to a small static binary: pub fn handler(event: std.json.Value, context: runr.Context). Experimental: Blood is an early pre-alpha language whose releases break older code, and its own docs advise against its TLS and crypto in production."
+icon: data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCI+PHJlY3Qgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByeD0iMTIiIGZpbGw9IiM4RTE2MjEiLz48cGF0aCBkPSJNMzIgMTBjOCAxMSAxNCAxOC41IDE0IDI3YTE0IDE0IDAgMCAxLTI4IDBjMC04LjUgNi0xNiAxNC0yN3oiIGZpbGw9IiNmZmYiLz48cGF0aCBkPSJNMjUgMzhhNyA3IDAgMCAwIDcgNyIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjOEUxNjIxIiBzdHJva2Utd2lkdGg9IjMuNSIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIi8+PC9zdmc+
+language: plaintext
+extensions: [blood]
+category: general
+versions:
+  - version: "0.0.22"
+    image: ghcr.io/brf-tech/runr/exec-blood:0.0.22
+    default: true
+handler:
+  file: main
+  function: handler
+  pattern: 'fn\s+handler\s*\('
+template:
+  files:
+    "{file}": |
+      namespace app
+
+      // The answer: statusCode, headers and body make the response; any other type with std.Json is
+      // the body itself.
+      @derive(std.Json)
+      struct Reply {
+          statusCode: u64,
+          body: str,
+      }
+
+      // handler is the entry point for this function: event is the request's JSON body, context how
+      // it was called (trigger, method, path, query, headers). It may fail (`fails { … }`) and use
+      // services (`needs { … }`), such as runr.Env for environment variables.
+      pub fn handler(event: std.json.Value, context: runr.Context) -> Reply {
+          Reply { statusCode: 200, body: "Hello, World!" }
+      }
+build:
+  image: "{image}"
+  command: /opt/runr/bin/runr-build /build/code /build/out
+  runImage: ghcr.io/brf-tech/runr/reqs/alpine:3.25
+  source: false
+run:
+  mode: http
+  schedule: native
+  command: ["/app/handler"]
+triggers: [http, schedule, queue]
+sandbox: [runc, gvisor, kata]

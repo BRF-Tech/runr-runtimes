@@ -1,0 +1,70 @@
+#!/bin/sh
+# runr-build CODE OUT — compiles the function in CODE (its *.blood files, namespace app, with
+# app.handler) and RunR's server into the static program OUT/handler. The entry point is written
+# here because it depends on the handler: Blood refuses a catch for a handler that cannot fail, and
+# a call without one for a handler that can.
+set -eu
+
+code="$1"
+out="$2"
+fail() { echo "runr-build: $*" >&2; exit 1; }
+
+case "$(uname -m)" in
+  x86_64) target=x86_64-unknown-linux-musl ;;
+  aarch64|arm64) target=aarch64-unknown-linux-musl ;;
+  *) fail "no Blood compiler for $(uname -m)" ;;
+esac
+
+set -- "$code"/*.blood
+[ -e "$1" ] || fail "no .blood file in the function"
+[ ! -e "$code/package.blood" ] || fail "a function has no package.blood of its own: packages are not supported yet, only std"
+
+# the code may be read-only: the build has a directory of its own
+src="$(mktemp -d)"
+trap 'rm -rf "$src"' EXIT
+cp "$@" "$src/"
+cp /opt/runr/blood/runr.blood "$src/"
+cd "$src"
+cat > package.blood <<'BLOOD'
+Package {
+    name: "app"
+    entry: "app.main"
+}
+BLOOD
+
+signature="$(blood show --sig app.handler 2>&1)" || {
+  printf '%s\n' "$signature" >&2
+  case "$signature" in
+    *'not found: definition'*) fail "no handler: declare \`namespace app\` and \`pub fn handler(event: std.json.Value, context: runr.Context) -> …\`" ;;
+  esac
+  exit 1
+}
+case "$signature" in
+  *' fails {'*) call='try { app.handler(event, context)? } catch { e => fail runr.failure_of(e) }' ;;
+  *) call='app.handler(event, context)' ;;
+esac
+
+cat > runr_entry.blood <<BLOOD
+namespace app
+
+layer RunrHandler: runr.Function needs { runr.Env, std.sys.Clock, std.sys.Dns, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Stdio, std.sys.TlsRoots, std.tasks.Tasks } {
+    fn call(event: std.json.Value, context: runr.Context) -> std.json.Value fails { runr.Failure } {
+        runr.result_of(${call})?
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let variables = runr.variables()
+        provide { runr.Env.Started(move variables), RunrHandler } { runr.run() }
+    }
+}
+BLOOD
+
+mkdir -p "$out"
+blood --all-errors build --target "$target" -o "$out/handler" || {
+  rc=$?
+  # SIGILL: the compiler itself needs a newer CPU than the programs it builds
+  [ "$rc" != 132 ] || echo "runr-build: the Blood compiler needs an x86-64 CPU with AVX2 (2013 or later) on the build node" >&2
+  exit "$rc"
+}

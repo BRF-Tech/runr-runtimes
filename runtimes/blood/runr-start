@@ -1,0 +1,7 @@
+#!/bin/sh
+# The image on its own (a local try, the smoke test): builds the function in /app/code and runs it.
+# RunR builds functions with runr-build and runs the program alone.
+set -eu
+out="$(mktemp -d)"
+/opt/runr/bin/runr-build /app/code "$out" >&2
+exec "$out/handler"

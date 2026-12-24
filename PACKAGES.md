@@ -30,6 +30,7 @@ show it private, set it to public there.
 | `runr/exec-dotnet` | `ghcr.io/brf-tech/runr/exec-dotnet` | publish, patch, the language bot's archive (Admin role: see below) |
 | `runr/exec-ruby` | `ghcr.io/brf-tech/runr/exec-ruby` | publish, patch, the language bot's archive (Admin role: see below) |
 | `runr/exec-bun` | `ghcr.io/brf-tech/runr/exec-bun` | publish, patch, the language bot's archive (Admin role: see below) |
+| `runr/exec-blood` | `ghcr.io/brf-tech/runr/exec-blood` | publish |
 | `runr/exec-pytorch` | `ghcr.io/brf-tech/runr/exec-pytorch` | publish (CPU), heavy (`-gpu`) |
 | `runr/exec-tensorflow` | `ghcr.io/brf-tech/runr/exec-tensorflow` | publish (CPU), heavy (`-gpu`) |
 | `runr/exec-wasm-rust` | `ghcr.io/brf-tech/runr/exec-wasm-rust` | publish |
@@ -196,21 +197,22 @@ Every image of `REQS_IMAGES` in `lib/mirror.sh`, and the base images of the lang
 
 | Package | Package | Package |
 |---------|---------|---------|
-| `runr/reqs/alpine` | `runr/reqs/eclipse-mosquitto` | `runr/reqs/openbao` |
-| `runr/reqs/bash` | `runr/reqs/eclipse-temurin` | `runr/reqs/opentelemetry-collector-contrib` |
-| `runr/reqs/binfmt` | `runr/reqs/external-secrets` | `runr/reqs/pdns-auth` |
-| `runr/reqs/bun` | `runr/reqs/frankenphp` | `runr/reqs/php` |
-| `runr/reqs/busybox` | `runr/reqs/garage` | `runr/reqs/postgres` |
-| `runr/reqs/caddy` | `runr/reqs/golang` | `runr/reqs/python` |
-| `runr/reqs/cert-manager-acmesolver` | `runr/reqs/greenmail` | `runr/reqs/pytorch` |
-| `runr/reqs/cert-manager-cainjector` | `runr/reqs/helm` | `runr/reqs/rabbitmq` |
-| `runr/reqs/cert-manager-controller` | `runr/reqs/k6` | `runr/reqs/rclone` |
-| `runr/reqs/cert-manager-webhook` | `runr/reqs/kafka` | `runr/reqs/redis` |
-| `runr/reqs/composer` | `runr/reqs/kindest-node` | `runr/reqs/ruby` |
-| `runr/reqs/curl` | `runr/reqs/mailpit` | `runr/reqs/rust` |
-| `runr/reqs/docker` | `runr/reqs/nats` | `runr/reqs/tempo` |
-| `runr/reqs/dotnet-runtime-deps` | `runr/reqs/nginx` | `runr/reqs/tinygo` |
-| `runr/reqs/dotnet-sdk` | `runr/reqs/node` | `runr/reqs/traefik` |
+| `runr/reqs/alpine` | `runr/reqs/eclipse-mosquitto` | `runr/reqs/opentelemetry-collector-contrib` |
+| `runr/reqs/bash` | `runr/reqs/eclipse-temurin` | `runr/reqs/pdns-auth` |
+| `runr/reqs/binfmt` | `runr/reqs/external-secrets` | `runr/reqs/php` |
+| `runr/reqs/bun` | `runr/reqs/frankenphp` | `runr/reqs/postgres` |
+| `runr/reqs/busybox` | `runr/reqs/garage` | `runr/reqs/python` |
+| `runr/reqs/caddy` | `runr/reqs/golang` | `runr/reqs/pytorch` |
+| `runr/reqs/cert-manager-acmesolver` | `runr/reqs/greenmail` | `runr/reqs/rabbitmq` |
+| `runr/reqs/cert-manager-cainjector` | `runr/reqs/helm` | `runr/reqs/rclone` |
+| `runr/reqs/cert-manager-controller` | `runr/reqs/k6` | `runr/reqs/redis` |
+| `runr/reqs/cert-manager-webhook` | `runr/reqs/kafka` | `runr/reqs/ruby` |
+| `runr/reqs/composer` | `runr/reqs/kindest-node` | `runr/reqs/rust` |
+| `runr/reqs/curl` | `runr/reqs/mailpit` | `runr/reqs/tempo` |
+| `runr/reqs/debian` | `runr/reqs/nats` | `runr/reqs/tinygo` |
+| `runr/reqs/docker` | `runr/reqs/nginx` | `runr/reqs/traefik` |
+| `runr/reqs/dotnet-runtime-deps` | `runr/reqs/node` | |
+| `runr/reqs/dotnet-sdk` | `runr/reqs/openbao` | |
 
 When you add an image to `REQS_IMAGES` whose package does not exist yet, the mirror workflow
 creates the package, linked to this repository and public like it (the source image's own

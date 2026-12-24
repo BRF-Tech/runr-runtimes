@@ -25,3 +25,5 @@ Dockerfile.*  text eol=lf
 
 # Scripts without an extension
 runtimes/**/runr-wasm-exec text eol=lf
+runtimes/blood/runr-*       text eol=lf
+*.blood                     text eol=lf

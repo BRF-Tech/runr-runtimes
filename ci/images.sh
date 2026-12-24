@@ -15,7 +15,7 @@
 #   ci/images.sh json KEY...                the keys as a JSON array (a workflow matrix)
 #
 # Keys: python nodejs go php java dotnet ruby bun (exec-<runtime>, every version ci.sh build
-# discovers), wrapper,
+# discovers), blood, wrapper,
 # wasm-rust wasm-go wasm-js wasm-python wasm-exec, pytorch tensorflow (the CPU images), hf-serve
 # (CPU) — the "cpu" keys of the publish workflow — and pytorch-gpu tensorflow-gpu hf-serve-cuda,
 # the "gpu" keys of the heavy-images workflow.
@@ -24,12 +24,13 @@
 # the ML runtimes also the Python runtime's handler server (their build context runtime-python),
 # the GPU images the sources of their CPU image. Not an image change: Markdown files, the tests
 # of the wrapper and of hf-serve, and the runtime.yaml of a runtime whose tag does not come from
-# it (the catalog manifest the API bundles; the WebAssembly runtimes take their tag from it). The
+# it (the catalog manifest the API bundles; Blood and the WebAssembly runtimes take their tag from
+# it). The
 # build tooling (ci.sh, lib/) is covered by the shell tests; a change to it publishes nothing by
 # itself — run the publish workflow for the images it should rebuild.
 set -euo pipefail
 
-CPU_KEYS="python nodejs go php java dotnet ruby bun wrapper wasm-rust wasm-go wasm-js wasm-python wasm-exec pytorch tensorflow hf-serve"
+CPU_KEYS="python nodejs go php java dotnet ruby bun blood wrapper wasm-rust wasm-go wasm-js wasm-python wasm-exec pytorch tensorflow hf-serve"
 GPU_KEYS="pytorch-gpu tensorflow-gpu hf-serve-cuda"
 LANGUAGE_KEYS="python nodejs go php java dotnet ruby bun"
 
@@ -60,6 +61,7 @@ keys_of_path() {
     runtimes/dotnet/*) echo dotnet ;;
     runtimes/ruby/*) echo ruby ;;
     runtimes/bun/*) echo bun ;;
+    runtimes/blood/*) echo blood ;;
     runtimes/pytorch/*) printf '%s\n' pytorch pytorch-gpu ;;
     runtimes/tensorflow/*) printf '%s\n' tensorflow tensorflow-gpu ;;
     runtimes/wasm-rust/*) echo wasm-rust ;;
@@ -144,6 +146,7 @@ cmd_list() {
 cmd_command() {
   case "${1:-}" in
     python|nodejs|go|php|java|dotnet|ruby|bun) echo "build $1" ;;
+    blood) echo "blood" ;;
     wrapper) echo "wrapper" ;;
     wasm-rust|wasm-go|wasm-js|wasm-python|wasm-exec) echo "wasm ${1#wasm-}" ;;
     pytorch|tensorflow) echo "ml-runtimes $1 cpu" ;;

@@ -31,6 +31,7 @@ touched() { printf '%s\n' "$@" | images paths | paste -sd' ' -; }
 [ "$(touched runtimes/tensorflow/Dockerfile.gpu)" = "tensorflow tensorflow-gpu" ] || fail "tensorflow gpu Dockerfile"
 [ "$(touched runtimes/wasm-rust/Cargo.toml runtimes/wasm-exec/runr-wasm-exec)" = "wasm-rust wasm-exec" ] || fail "wasm"
 [ "$(touched runtimes/wasm-js/runtime.yaml)" = "wasm-js" ] || fail "a wasm runtime.yaml (its tag) touched nothing"
+[ "$(touched runtimes/blood/runr.blood)" = "blood" ] && [ "$(touched runtimes/blood/runtime.yaml)" = "blood" ] || fail "blood (its tag is in runtime.yaml)"
 [ "$(touched wrapper/main.go)" = "wrapper" ] || fail "wrapper"
 [ "$(touched hf-serve/runr_hf_serve/server.py)" = "hf-serve hf-serve-cuda" ] || fail "hf-serve"
 [ -z "$(touched README.md runtimes/python/README.md wrapper/main_test.go hf-serve/tests/test_server.py \
@@ -44,8 +45,8 @@ done
 echo "ok - paths: the image's directory, the ML runtimes' handler server, nothing for docs, tests and tooling"
 
 # --- manual selection ---------------------------------------------------------------------------------
-[ "$(images select all | wc -l)" = 20 ] || fail "all: $(images select all)"
-[ "$(images select cpu | paste -sd' ' -)" = "python nodejs go php java dotnet ruby bun wrapper wasm-rust wasm-go wasm-js wasm-python wasm-exec pytorch tensorflow hf-serve" ] \
+[ "$(images select all | wc -l)" = 21 ] || fail "all: $(images select all)"
+[ "$(images select cpu | paste -sd' ' -)" = "python nodejs go php java dotnet ruby bun blood wrapper wasm-rust wasm-go wasm-js wasm-python wasm-exec pytorch tensorflow hf-serve" ] \
   || fail "cpu: $(images select cpu)"
 [ "$(images select gpu | paste -sd' ' -)" = "pytorch-gpu tensorflow-gpu hf-serve-cuda" ] || fail "gpu"
 [ "$(images select "wrapper, python wrapper" | paste -sd' ' -)" = "python wrapper" ] || fail "keys: $(images select "wrapper, python wrapper")"
@@ -62,7 +63,7 @@ for key in $(images list); do
   args="$(images command "$key")" || fail "${key}: no command"
   # shellcheck disable=SC2086 # ci.sh's arguments
   case "${args%% *}" in
-    build|wrapper|wasm|ml-runtimes|hf-serve) ;;
+    build|blood|wrapper|wasm|ml-runtimes|hf-serve) ;;
     *) fail "${key}: ${args}" ;;
   esac
   grep -q "^  ${args%% *})" "$here/ci.sh" || fail "${key}: ci.sh has no command ${args%% *}"
