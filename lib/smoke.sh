@@ -12,6 +12,9 @@
 #                                         the tag's major.minor and is a release (8.3.36,
 #                                         3.15.0rc1): SMOKE_FULL_VERSION, the version of the image's
 #                                         patch tag (lib/patch.sh)
+#                                         A tag that is a full version (exec-blood:0.0.22) is the
+#                                         version itself; Blood builds and runs without a network, as
+#                                         its functions are built
 #   wrapper_smoke IMAGE VERSION           `runr-wrapper version` prints the tag's version
 #   wasm_smoke IMAGE LANG DIR             the build image runs and carries the Spin CLI its
 #                                         Dockerfile pins (SPIN_VERSION); wasm-exec also
@@ -176,6 +179,34 @@ export async function handler(event: Event, context: unknown) {
 }
 TS
       echo main.ts ;;
+    blood)
+      # the version: the compiler's, which the image names (its Dockerfile checks the archive)
+      cat > "${dir}/main.blood" <<'BLOOD'
+namespace app
+
+@derive(std.Json)
+struct Sum {
+    runtime: str,
+    version: str,
+    sum: i64,
+    trigger: str,
+}
+
+@derive(std.Json)
+struct Reply {
+    statusCode: u64,
+    body: Sum,
+}
+
+pub fn handler(event: std.json.Value, context: runr.Context) -> Reply needs { runr.Env } {
+    let a = (event.get("a") ?? .Null).as_i64() ?? 40
+    let b = (event.get("b") ?? .Null).as_i64() ?? 2
+    Reply { statusCode: 200, body: Sum {
+        runtime: "blood", version: runr.Env.var("BLOOD_VERSION") ?? "", sum: a + b, trigger: context.trigger.clone(),
+    } }
+}
+BLOOD
+      echo main.blood ;;
     *)
       return 1 ;;
   esac
@@ -197,16 +228,19 @@ smoke_result() {
 
 runtime_smoke() {
   local image="$1" runtime="$2" version="$3"
-  local tmp name file rc=0 http="" schedule="" retries
+  local tmp name file rc=0 http="" schedule="" retries network=() want
   tmp="$(mktemp -d)"
   name="runr-smoke-${runtime}-$$"
   file="$(smoke_handler "$runtime" "$tmp")" || { rmdir -- "$tmp"; echo -e "  ${RED}no smoke handler for ${runtime}${NC}"; return 1; }
   retries=$((SMOKE_TIMEOUT / 2))
+  [ "$runtime" != blood ] || network=(--network none)
+  want="\"version\":\"${version}."
+  [[ "$version" != *.*.* ]] || want="\"version\":\"${version}\""
 
   # http trigger: the image's server with the handler in /app/code; the request from a curl
   # container in the server's network namespace, retried while the server does not listen yet
   docker pull -q "$SMOKE_CURL_IMAGE" >/dev/null 2>&1 || true
-  if docker create --name "$name" "$image" >/dev/null \
+  if docker create --name "$name" ${network[@]+"${network[@]}"} "$image" >/dev/null \
     && tar -C "$tmp" -cf - "$file" | docker cp - "${name}:/app/code" \
     && docker start "$name" >/dev/null; then
     # curl's errors (connection refused while the server starts) only when it fails
@@ -221,7 +255,7 @@ runtime_smoke() {
 
   # schedule trigger (schedule: native): the runner calls the handler once and prints the result
   if [ "$rc" = 0 ]; then
-    if docker create --name "${name}-schedule" -e RUNR_MODE=schedule "$image" >/dev/null \
+    if docker create --name "${name}-schedule" ${network[@]+"${network[@]}"} -e RUNR_MODE=schedule "$image" >/dev/null \
       && tar -C "$tmp" -cf - "$file" | docker cp - "${name}-schedule:/app/code"; then
       schedule=$(docker start -a "${name}-schedule" 2>&1) || rc=1
     else
@@ -237,8 +271,8 @@ runtime_smoke() {
   schedule="$(printf '%s\n' "${schedule:-}" | tail -n 1)"
   echo "  http:     ${http:-}"
   echo "  schedule: ${schedule}"
-  smoke_result http "${http:-}" "\"runtime\":\"${runtime}\"" "\"version\":\"${version}." '"sum":42' '"trigger":"http"' '}200' || rc=1
-  smoke_result schedule "$schedule" '"statusCode":200' "\"version\":\"${version}." '"sum":42' '"trigger":"schedule"' || rc=1
+  smoke_result http "${http:-}" "\"runtime\":\"${runtime}\"" "$want" '"sum":42' '"trigger":"http"' '}200' || rc=1
+  smoke_result schedule "$schedule" '"statusCode":200' "$want" '"sum":42' '"trigger":"schedule"' || rc=1
   # the full upstream version the image runs, as the language reports it (PHP_VERSION,
   # process.versions.node, platform.python_version(), runtime.Version()): its patch tag is
   # <full version>-r<n> (lib/patch.sh)

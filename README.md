@@ -25,6 +25,7 @@ at the tags pinned in its `runtime/lib/runtime-images.sh`.
 | `exec-dotnet` | `<major.minor>` of every released .NET from 10.0, without end-of-life releases (today 10.0) | amd64, arm64 | `runtimes/dotnet/` |
 | `exec-ruby` | `<major.minor>` from 3.3, without end-of-life releases (today 3.3, 3.4 and 4.0) | amd64, arm64 | `runtimes/ruby/` |
 | `exec-bun` | `<major.minor>`: the newest minor of every Bun major (today 1.4) | amd64, arm64 | `runtimes/bun/` |
+| `exec-blood` | every `version` of `runtimes/blood/runtime.yaml` (today `0.0.22`); experimental ([Blood](#blood-experimental)) | amd64, arm64 | `runtimes/blood/` |
 | `exec-pytorch` | `<X.Y>` (CPU) and `<X.Y>-gpu` (CUDA 12.6); X.Y is the torch pin's major.minor (`requirements-torch.txt`) | amd64 | `runtimes/pytorch/` |
 | `exec-tensorflow` | `<X.Y>` (CPU) and `<X.Y>-gpu` (CUDA); X.Y is the tensorflow-cpu pin's major.minor (`requirements-cpu.txt`) | amd64 | `runtimes/tensorflow/` |
 | `exec-wasm-rust`, `exec-wasm-go`, `exec-wasm-js`, `exec-wasm-python`, `exec-wasm-exec` | every `version` of the runtime's `runtime.yaml`: `4.1` of all five, `4.2` of rust and js ([WebAssembly versions](#webassembly-versions)) | amd64, arm64 | `runtimes/wasm-*/`, a version with a directory of its own from `runtimes/wasm-*/<version>/` |
@@ -50,6 +51,9 @@ What the images are:
   (`exec-java` is the JDK with Maven, and the function's image is `exec-java` plus its classes). The
   images run as a user that is not root (`runr`, 10001; .NET: `app`, 1654), and RunR's function
   build runs as that user too: `/build` belongs to it.
+- **Blood** (`exec-blood`, experimental): the Blood compiler with Clang, LLD and musl. RunR's function
+  build compiles a function in it into one static program, which runs on Alpine
+  ([Blood](#blood-experimental)).
 - **ML runtimes** (`exec-pytorch`, `exec-tensorflow`): Python 3.12 with the framework and the ML
   essentials preinstalled, on the Python runtime's handler server. The `-gpu` images carry the
   CUDA builds of the frameworks.
@@ -85,6 +89,31 @@ In `runtime.yaml` the version names its own starter and build files (`versions[]
 bot moves an `ARG` in every version's Dockerfile, and every image keeps one Spin CLI
 (`test/catalog_test.sh`).
 
+### Blood (experimental)
+
+[Blood](https://github.com/anomalyco/blood) is before 1.0: its releases break older code, and its docs
+advise against its TLS and crypto in production. The runtime says so in its name and description.
+
+A function is one or more `*.blood` files of the namespace `app` with
+
+```
+pub fn handler(event: std.json.Value, context: runr.Context) -> Reply
+```
+
+- `Reply` is any type with `std.Json`. The handler may fail (`fails { … }`, the answer is a 500 with the
+  error's text) and use services (`needs { … }`): `runr.Env` for environment variables, `std.sys.Fs`,
+  `std.sys.Net`, `std.sys.Clock`, `std.tasks.Tasks` and the others `runr-build` lists.
+- `runr-build` compiles it offline with RunR's server (`runr.blood`, on `std` alone). Packages are not
+  supported: a function with a `package.blood` is refused.
+- Every connection is a task (a thread) of its own, so a slow handler does not hold up the probes. A
+  **trap** (an index out of bounds, an integer overflow) ends the whole program, with every request it
+  was answering; Kubernetes starts it again. Check what can trap, and `fail` instead.
+
+**A new version** is added by hand (the language bot does not follow Blood): its two checksums in
+`checksums`, its entry in `runtime.yaml` (the default moves to it; keep the newest two), `ARG
+BLOOD_VERSION`, then `./ci.sh blood`. The server and the smoke test's handler must compile with both
+versions; drop the older one when they cannot.
+
 ### The catalog manifests
 
 Each `runtimes/<id>/runtime.yaml` is the manifest of a built-in runtime of RunR's catalog. It
@@ -115,7 +144,7 @@ and RunR's guide [docs/executor-development.md](https://github.com/BRF-Tech/runr
 
 | Path | Contents |
 |------|----------|
-| `runtimes/<id>/` | The 15 built-in runtimes: `runtime.yaml`, Dockerfile, handler server or toolchain files. They stay together in one directory because the API's `runtimes:bundle` reads `*/runtime.yaml` of one directory. |
+| `runtimes/<id>/` | The 16 built-in runtimes: `runtime.yaml`, Dockerfile, handler server or toolchain files. They stay together in one directory because the API's `runtimes:bundle` reads `*/runtime.yaml` of one directory. |
 | `wrapper/` | `runr-wrapper` (Go) and its tests |
 | `hf-serve/` | hf-serve (Python), its CPU and CUDA Dockerfiles and its tests |
 | `ci.sh`, `lib/` | Build, smoke-test, push, patch, patch feed, runtime catalog, mirror and EOL commands |
@@ -138,6 +167,7 @@ You need bash, Docker with buildx, and curl. `mirror-*` also needs
 ./ci.sh build                      # all eight language runtimes
 ./ci.sh wrapper                    # wrapper:<version>
 ./ci.sh wasm rust js               # two WebAssembly build images (all five without a name)
+./ci.sh blood                      # exec-blood, every version of its runtime.yaml
 ./ci.sh ml-runtimes pytorch cpu    # exec-pytorch:<X.Y> (pytorch|tensorflow, cpu|gpu)
 ./ci.sh ml-runtimes --list         # the ML image references, nothing built
 ./ci.sh hf-serve cpu               # hf-serve:<version> (cpu|cuda)
@@ -170,6 +200,7 @@ How every build behaves:
   `--no-smoke` skips this for local builds.
   - A language runtime answers a handler over HTTP, called from a curl container in its network
     namespace, and runs it once with `RUNR_MODE=schedule`. The language version must match the tag.
+  - Blood does the same without a network, as its functions are built.
   - The ML runtimes run tensor operations through the same two paths.
   - The wrapper must print its tag's version.
   - The WebAssembly images must carry the Spin CLI their Dockerfile pins.

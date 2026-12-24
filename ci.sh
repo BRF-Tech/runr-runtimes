@@ -8,6 +8,7 @@ source "${SCRIPT_DIR}/lib/common.sh"
 source "${SCRIPT_DIR}/lib/build.sh"
 source "${SCRIPT_DIR}/lib/smoke.sh"
 source "${SCRIPT_DIR}/lib/build-wasm.sh"
+source "${SCRIPT_DIR}/lib/build-blood.sh"
 source "${SCRIPT_DIR}/lib/build-ml.sh"
 source "${SCRIPT_DIR}/lib/build-hf-serve.sh"
 source "${SCRIPT_DIR}/lib/mirror.sh"
@@ -65,6 +66,8 @@ Commands:
   wasm [--push] [--no-smoke] [rust|go|js|python|exec...]
                                       WebAssembly runtime build images exec-wasm-<lang>:<runtime.yaml version>
                                       (multi-arch on --push)
+  blood [--push] [--no-smoke]         The Blood runtime's build image exec-blood:<runtime.yaml version>
+                                      (experimental; multi-arch on --push)
   ml-runtimes [--push] [--list] [--no-smoke] [pytorch|tensorflow] [cpu|gpu]
                                       PyTorch / TensorFlow runtime images, CPU and -gpu (linux/amd64);
                                       pushed exactly as smoke-tested, --list prints the image references
@@ -142,6 +145,7 @@ case "$command" in
   catalog)         cmd_catalog "$@" ;;
   wrapper)         cmd_build_wrapper "$@" ;;
   wasm)            cmd_build_wasm "$@" ;;
+  blood)           cmd_build_blood "$@" ;;
   ml-runtimes)     cmd_build_ml_runtimes "$@" ;;
   hf-serve)        cmd_build_hf_serve "$@" ;;
   mirror-reqs)     cmd_mirror_reqs "$@" ;;

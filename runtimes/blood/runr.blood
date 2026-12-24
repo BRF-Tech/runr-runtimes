@@ -1,0 +1,522 @@
+/// RunR's Blood runtime: the HTTP server every function is built with. runr-build puts this file
+/// next to the function's code, with an entry point that hands [[Function]] the function's handler.
+///
+/// Every request calls the handler with the request body as JSON ([[std.json.Value]]; a body that is
+/// no JSON arrives as `{"body": text}`) and a [[Context]]. The handler returns any type with
+/// `std.Json`. A result with `statusCode`, `headers` or `body` is a response envelope, anything else
+/// is the body. With RUNR_MODE=schedule the handler runs once and the program ends.
+///
+/// Each connection is a task of its own, so a slow handler holds up neither the others nor the
+/// probes. Only `std` is used: a function builds without the network.
+namespace runr
+
+priv const MAX_HEAD: u64 = 65536
+priv const MAX_BODY: u64 = 10485760
+priv const READ_CHUNK: u64 = 65536
+priv const IDLE_NS: u64 = 75_000_000_000
+priv const STOP_CHECK_NS: u64 = 250_000_000
+
+@derive(std.Json, Show)
+pub struct Header {
+    pub name: str,
+    pub value: str,
+}
+
+/// How a function was called.
+pub struct Context {
+    /// `http`, `queue` or `schedule`
+    pub trigger: str,
+    pub method: str,
+    /// The path without the query string
+    pub path: str,
+    /// The query string without its `?`, not decoded
+    pub query: str,
+    /// The request's headers, their names in lower case
+    pub headers: Vec<Header>,
+}
+
+/// The value of the header `name` (lower case), if the request has it.
+pub fn Context.header(c: Context, name: str) -> Option<str> {
+    for h in c.headers {
+        if h.name == name { return .Some(h.value.clone()) }
+    }
+    .None
+}
+
+/// A handler that failed, with the text of its error.
+pub struct Failure {
+    pub message: str,
+}
+
+/// The function: its one layer (written by runr-build) calls the handler.
+pub shareable service Function {
+    fn call(event: std.json.Value, context: Context) -> std.json.Value fails { Failure }
+}
+
+/// The function's environment variables: `runr.Env.var("NAME")` in a handler with
+/// `needs { runr.Env }`. (`std.sys.Env` is not for code that runs in parallel, which handlers do.)
+pub shareable service Env {
+    fn var(name: str) -> Option<str>
+}
+
+/// The variables as they were when the program started.
+pub layer Env.Started(move names: Map<str, str>): Env {
+    fn var(name: str) -> Option<str> { names.lookup(name) }
+}
+
+pub fn variables() -> Map<str, str> needs { std.sys.Env } {
+    let all: Map<str, str> = Map.new()
+    for entry in std.sys.Env.vars_bytes() {
+        all.insert(entry.key.clone().into_str_lossy(), entry.value.clone().into_str_lossy())
+    }
+    all
+}
+
+/// What a handler returned, as a JSON value.
+pub fn result_of<T: std.Json>(result: T) -> std.json.Value fails { Failure } {
+    try { std.json.Value.parse(std.json.encode(result))? } catch {
+        std.json.Bad { .. } => fail Failure { message: "the handler's result is no JSON" }
+    }
+}
+
+/// The text of a handler's error.
+pub fn failure_of<E: Show>(e: E) -> Failure { Failure { message: "$e" } }
+
+/// A parsed request.
+priv struct Request {
+    context: Context,
+    body: std.bytes.Bytes,
+    keep_alive: bool,
+}
+
+/// Why a connection ends without (another) request.
+priv enum Refused {
+    /// The peer left, was idle for too long, or the server stops
+    Gone,
+    /// Answered with this status, then closed
+    Status { code: u64, message: str },
+}
+
+priv struct Reply {
+    status: u64,
+    headers: Vec<Header>,
+    body: str,
+}
+
+priv fn reason(status: u64) -> str {
+    match status {
+        200 => "OK", 201 => "Created", 202 => "Accepted", 204 => "No Content",
+        301 => "Moved Permanently", 302 => "Found", 304 => "Not Modified", 400 => "Bad Request",
+        401 => "Unauthorized", 403 => "Forbidden", 404 => "Not Found", 405 => "Method Not Allowed",
+        409 => "Conflict", 413 => "Payload Too Large", 422 => "Unprocessable Entity",
+        429 => "Too Many Requests", 431 => "Request Header Fields Too Large",
+        500 => "Internal Server Error", 501 => "Not Implemented", 502 => "Bad Gateway",
+        503 => "Service Unavailable", 504 => "Gateway Timeout", _ => "Status",
+    }
+}
+
+priv fn lower(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        out.push_byte(if b >= 'A' && b <= 'Z' { b + 32 } else { b })
+    }
+    out.to_str() ?? ""
+}
+
+/// The bytes `from..to` of `s`, which end on characters.
+priv fn copy_of(s: str, from: u64, to: u64) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str_range(s, from, to - from)
+    out.into_str_lossy()
+}
+
+/// Where `\r\n\r\n` starts in `rx`, looking from `from`.
+priv fn head_end(rx: [u8], from: u64) -> Option<u64> {
+    let i = from
+    while i + 4 <= rx.len() {
+        if rx[i] == '\r' && rx[i + 1] == '\n' && rx[i + 2] == '\r' && rx[i + 3] == '\n' { return .Some(i) }
+        i += 1
+    }
+    .None
+}
+
+/// Reads once from the connection: false when the peer left, was idle for too long, or the server
+/// stops.
+priv fn fill(fd: std.os.Fd, mut rx: std.bytes.Bytes, stopping: std.sync.Atomic<bool>) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.tasks.Tasks } {
+    let until = std.sys.Clock.now() + IDLE_NS
+    try {
+        let poller = std.sys.Poll.open()?
+        defer std.sys.Poll.close(mut poller) ?? ()
+        std.sys.Poll.register(mut poller, fd.borrow().raw_fd(), std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable))?
+        let events: Vec<std.sys.PollEvent> = []
+        while std.sys.Poll.wait(mut poller, mut events, .Some(STOP_CHECK_NS))? == 0 {
+            if stopping.load(.Acquire) || std.sys.Clock.now() >= until { return false }
+        }
+        std.sys.Net.recv_upto(fd, mut rx, READ_CHUNK)? > 0
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+}
+
+priv fn refuse(code: u64, message: str) -> Refused { .Status { code, message: message.clone() } }
+
+/// The next line of `rx` from `at`, without its CRLF; `at` moves behind it.
+priv fn line(fd: std.os.Fd, mut rx: std.bytes.Bytes, mut at: u64, stopping: std.sync.Atomic<bool>) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.tasks.Tasks } fails { Refused } {
+    let from = at
+    loop {
+        let i = from
+        while i + 1 < rx.len() {
+            if rx.byte(i) == '\r' && rx.byte(i + 1) == '\n' {
+                at = i + 2
+                return rx.to_str_range(from, i) ?? fail refuse(400, "the request is not UTF-8")
+            }
+            i += 1
+        }
+        if rx.len() - from > MAX_HEAD { fail refuse(400, "a chunk's line is too long") }
+        if !fill(fd, mut rx, stopping) { fail .Gone }
+        continue
+    }
+}
+
+/// The size a chunk's first line names (its extensions are left out).
+priv fn chunk_size(text: str) -> Option<u64> {
+    let size: u64 = 0
+    let digits: u64 = 0
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        let d: u64 = if b >= '0' && b <= '9' { (b - '0').to_u64() }
+            else if b >= 'a' && b <= 'f' { (b - 'a').to_u64() + 10 }
+            else if b >= 'A' && b <= 'F' { (b - 'A').to_u64() + 10 }
+            else if b == ';' || b == ' ' || b == '\t' { break }
+            else { return .None }
+        digits += 1
+        if digits > 8 { return .None }
+        size = size * 16 + d
+    }
+    if digits == 0 { .None } else { .Some(size) }
+}
+
+/// The next request of the connection. What `rx` holds behind it stays for the one after.
+priv fn receive(fd: std.os.Fd, mut rx: std.bytes.Bytes, stopping: std.sync.Atomic<bool>) -> Request needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.tasks.Tasks } fails { Refused } {
+    // an empty line before a request is allowed (RFC 9112, 2.2)
+    while rx.len() >= 2 && rx.byte(0) == '\r' && rx.byte(1) == '\n' { rx.consume(2) }
+    let scanned: u64 = 0
+    let end = loop {
+        if head_end(rx.view_of(), scanned) is .Some(i) { break i }
+        if rx.len() > MAX_HEAD { fail refuse(431, "the request's headers are too large") }
+        scanned = if rx.len() > 3 { rx.len() - 3 } else { 0 }
+        if !fill(fd, mut rx, stopping) { fail .Gone }
+        continue
+    }
+    let head = rx.to_str_range(0, end) ?? fail refuse(400, "the request's headers are not UTF-8")
+    rx.consume(end + 4)
+
+    let lines = head.split("\r\n")
+    let first = lines[0].split(" ")
+    if first.len() != 3 || first[0].is_empty() || first[1].is_empty() || !first[2].starts_with("HTTP/1.") {
+        fail refuse(400, "not an HTTP/1.1 request")
+    }
+    let headers: Vec<Header> = []
+    let length: Option<u64> = .None
+    let chunked = false
+    let expects = false
+    let keep_alive = first[2] == "HTTP/1.1"
+    for i in 1..lines.len() {
+        let colon = lines[i].find(":") ?? fail refuse(400, "a header has no colon")
+        let name = lower(lines[i][..colon])
+        let value = lines[i][colon + 1..].trim()
+        if name == "content-length" {
+            let n = std.num.parse_u64(value) ?? fail refuse(400, "a bad Content-Length")
+            if length is .Some(before) && before != n { fail refuse(400, "two values of Content-Length") }
+            length = .Some(n)
+        }
+        if name == "transfer-encoding" {
+            if lower(value) != "chunked" { fail refuse(501, "a transfer encoding other than chunked") }
+            chunked = true
+        }
+        if name == "connection" {
+            let c = lower(value)
+            if c == "close" { keep_alive = false }
+            if c == "keep-alive" { keep_alive = true }
+        }
+        if name == "expect" && lower(value) == "100-continue" { expects = true }
+        headers.push(Header { name, value })
+    }
+    if chunked && length.is_some() { fail refuse(400, "both Content-Length and Transfer-Encoding") }
+    if (length ?? 0) > MAX_BODY { fail refuse(413, "the request's body is over 10 MiB") }
+    if expects && (chunked || (length ?? 0) > rx.len()) {
+        std.sys.Net.send(fd, std.bytes.of_str("HTTP/1.1 100 Continue\r\n\r\n")) catch { std.sys.IoError { .. } => fail .Gone }
+    }
+
+    let body = std.bytes.Bytes.new()
+    if chunked {
+        loop {
+            let at: u64 = 0
+            let size = chunk_size(line(fd, mut rx, mut at, stopping)?) ?? fail refuse(400, "a bad chunk size")
+            rx.consume(at)
+            if size == 0 { break }
+            if body.len() + size > MAX_BODY { fail refuse(413, "the request's body is over 10 MiB") }
+            while rx.len() < size + 2 {
+                if !fill(fd, mut rx, stopping) { fail .Gone }
+            }
+            body.push_bytes(rx.view_range(0, size))
+            if rx.byte(size) != '\r' || rx.byte(size + 1) != '\n' { fail refuse(400, "a chunk is longer than its size") }
+            rx.consume(size + 2)
+            continue
+        }
+        // the trailers, up to the empty line
+        loop {
+            let at: u64 = 0
+            let trailer = line(fd, mut rx, mut at, stopping)?
+            rx.consume(at)
+            if trailer.is_empty() { break }
+            continue
+        }
+    } else {
+        let n = length ?? 0
+        while rx.len() < n {
+            if !fill(fd, mut rx, stopping) { fail .Gone }
+        }
+        body.push_bytes(rx.view_range(0, n))
+        rx.consume(n)
+    }
+
+    let target = first[1].clone()
+    let q = target.find("?") ?? target.len()
+    let path = copy_of(target, 0, q)
+    let query = if q < target.len() { copy_of(target, q + 1, target.len()) } else { "" }
+    let context = Context {
+        trigger: "http",
+        method: first[0].clone(),
+        path,
+        query,
+        headers,
+    }
+    // a CloudEvent in binary mode: RunR's schedule tick, else a queue's message
+    if context.header("ce-type") is .Some(kind) {
+        context.trigger = if kind == "dev.runr.schedule.tick" { "schedule" } else { "queue" }
+    } else if context.header("ce-specversion").is_some() {
+        context.trigger = "queue"
+    }
+    Request { context, body, keep_alive }
+}
+
+/// The request's body as the handler's event.
+priv fn event_of(body: std.bytes.Bytes) -> std.json.Value {
+    if body.is_empty() { return std.json.object().finish() }
+    try { std.json.Value.parse_bytes(body.view_of())? } catch {
+        std.json.Bad { .. } => {
+            let event = std.json.object()
+            event.push("body", .Str(body.clone().into_str_lossy()))
+            event.finish()
+        }
+    }
+}
+
+priv fn json_reply(status: u64, body: str) -> Reply {
+    Reply { status, headers: [
+        Header { name: "Access-Control-Allow-Origin", value: "*" },
+        Header { name: "Content-Type", value: "application/json" },
+    ], body: body.clone() }
+}
+
+priv fn error_reply(status: u64, message: str) -> Reply {
+    let o = std.json.object()
+    o.push("error", .Str(message.clone()))
+    json_reply(status, o.finish().encode())
+}
+
+/// The text of a header value a handler returned.
+priv fn text_of(v: std.json.Value) -> str { v.as_str() ?? v.encode() }
+
+/// The response of a handler's result.
+priv fn reply_of(result: std.json.Value) -> Reply {
+    let enveloped = result.get_view("statusCode").is_some() || result.get_view("headers").is_some() || result.get_view("body").is_some()
+    if !enveloped { return json_reply(200, result.encode()) }
+
+    let status = (result.get("statusCode") ?? .Null).as_u64() ?? 200
+    let reply = json_reply(if status < 200 || status > 599 { 500 } else { status }, "")
+    let custom = result.get("headers") ?? .Null
+    if custom is .Object { keys, values } {
+        for i in 0..keys.len() {
+            let name = keys[i].clone()
+            let value = text_of(values[i])
+            // a line break would start another header
+            if name.is_empty() || name.contains("\n") || name.contains("\r") || value.contains("\n") || value.contains("\r") { continue }
+            let key = lower(name)
+            // the server writes these itself
+            if key == "content-length" || key == "transfer-encoding" || key == "connection" { continue }
+            reply.headers.retain { h => lower(h.name) != key }
+            reply.headers.push(Header { name, value })
+        }
+    }
+    let json = reply.headers.any { h => lower(h.name) == "content-type" && lower(h.value).contains("application/json") }
+    let body = result.get("body") ?? .Null
+    reply.body = if !json && body.as_str() is .Some(text) { text } else { body.encode() }
+    reply
+}
+
+priv fn answer(req: Request) -> Reply needs { Function } {
+    let c = req.context
+    // Knative's and the kubelet's probes never reach the handler
+    if c.header("k-network-probe").is_some() || c.header("k-kubelet-probe").is_some() {
+        return Reply { status: 200, headers: [Header { name: "Content-Type", value: "text/plain" }], body: "ok" }
+    }
+    // CORS preflight
+    if c.method == "OPTIONS" {
+        return Reply { status: 204, headers: [
+            Header { name: "Access-Control-Allow-Origin", value: "*" },
+            Header { name: "Access-Control-Allow-Methods", value: "GET, POST, PUT, DELETE, PATCH, OPTIONS" },
+            Header { name: "Access-Control-Allow-Headers", value: "Content-Type, Authorization" },
+            Header { name: "Access-Control-Max-Age", value: "86400" },
+        ], body: "" }
+    }
+    try { reply_of(Function.call(event_of(req.body), c)?) } catch {
+        Failure { message } => error_reply(500, message)
+    }
+}
+
+priv fn send(fd: std.os.Fd, reply: Reply, keep_alive: bool, head_only: bool) -> bool needs { std.sys.Net } {
+    let out = std.bytes.Bytes.with_capacity(reply.body.len() + 256)
+    out.push_str("HTTP/1.1 ${reply.status} ${reason(reply.status)}\r\n")
+    for h in reply.headers {
+        out.push_str("${h.name}: ${h.value}\r\n")
+    }
+    let bodyless = reply.status == 204 || reply.status == 304
+    if !bodyless { out.push_str("Content-Length: ${reply.body.len()}\r\n") }
+    out.push_str(if keep_alive { "Connection: keep-alive\r\n\r\n" } else { "Connection: close\r\n\r\n" })
+    if !bodyless && !head_only { out.push_str(reply.body) }
+    try { std.sys.Net.send(fd, out)?; true } catch { std.sys.IoError { .. } => false }
+}
+
+/// One connection: its requests one after the other.
+priv fn connection(move fd: std.os.Fd, stopping: std.sync.Atomic<bool>) needs { Function, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } {
+    let rx = std.bytes.Bytes.new()
+    loop {
+        let more = try {
+            let req = receive(fd, mut rx, stopping)?
+            let reply = answer(req)
+            let probe = req.context.header("k-network-probe").is_some() || req.context.header("k-kubelet-probe").is_some()
+            if !probe { std.sys.Stdio.eprintln("[runr] ${req.context.method} ${req.context.path} ${reply.status}") }
+            if reply.status == 500 && !probe { std.sys.Stdio.eprintln("[runr] ${reply.body}") }
+            let keep = req.keep_alive && !stopping.load(.Acquire)
+            send(fd, reply, keep, req.context.method == "HEAD") && keep
+        } catch {
+            Refused.Gone => false,
+            Refused.Status { code, message } => {
+                let _ = send(fd, error_reply(code, message), false, false)
+                false
+            }
+        }
+        if !more { break }
+        continue
+    }
+    std.sys.Net.close(move fd) ?? ()
+}
+
+/// Serves the next accepted connection, then reports `number` as done.
+priv fn take(accepted: std.sync.Channel<std.os.Fd>, done: std.sync.Channel<u64>, number: u64, stopping: std.sync.Atomic<bool>) needs { Function, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } {
+    match accepted.try_recv() {
+        .Ok(fd) => connection(move fd, stopping)
+        .Err(_) => {}
+    }
+    let _ = done.try_send(number)
+}
+
+/// A connection's task.
+priv linear struct Open {
+    number: u64,
+    task: std.tasks.Task<(), std.tasks.NoError>,
+}
+
+/// Joins the tasks that are done, so the list holds the open connections and few others.
+priv fn reap(mut open: Vec<Open>, done: std.sync.Channel<u64>) needs { std.tasks.Tasks } {
+    let numbers: Vec<u64> = []
+    let _ = done.drain(mut numbers)
+    let finished: std.Set<u64> = std.Set.new()
+    for n in numbers { let _ = finished.insert(n) }
+    let i: u64 = 0
+    while i < open.len_linear() {
+        if finished.contains(open[i].number) {
+            join(open.swap_remove(i) catch { std.NotFound { .. } => { break } })
+        } else {
+            i += 1
+        }
+    }
+}
+
+priv fn join(move one: Open) needs { std.tasks.Tasks } {
+    let Open { task, .. } = move one
+    std.tasks.Task.join_ok(move task)
+}
+
+/// Serves the function on every address of the machine until SIGTERM or SIGINT. Then no new
+/// connection is taken and the open requests are answered.
+pub fn serve(port: u16) needs { Function, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.sys.Signals, std.tasks.Tasks } fails { std.sys.IoError } {
+    let signals = std.sys.Signals.open([.Int, .Term])?
+    defer std.sys.Signals.close(move signals) ?? ()
+    let listener = std.sys.Net.listen(.V4 { ip: std.sys.Ipv4Addr.UNSPECIFIED, port }, std.sys.ListenOptions { backlog: 1024 })?
+    defer std.sys.Net.close(move listener) ?? ()
+    std.sys.Net.set_nonblocking(listener, true)?
+    let poller = std.sys.Poll.open()?
+    defer std.sys.Poll.close(mut poller) ?? ()
+    std.sys.Poll.register(mut poller, listener.borrow().raw_fd(), std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable))?
+    std.sys.Stdio.eprintln("RunR Blood runtime listening on :$port")
+    // a task cannot take the socket itself: it takes the next one of this channel
+    let accepted: std.sync.Channel<std.os.Fd> = std.sync.Channel.new(0)
+    defer std.sync.Channel.close_drain(move accepted) { move fd => std.sys.Net.close(move fd) ?? () }
+    let done: std.sync.Channel<u64> = std.sync.Channel.new(0)
+    defer std.sync.Channel.release(move done)
+    let stopping = std.sync.Atomic.new(false)
+    scope {
+        let open: Vec<Open> = Vec.new_linear()
+        let events: Vec<std.sys.PollEvent> = []
+        let count: u64 = 0
+        while (std.sys.Signals.try_recv(signals) ?? .Some(.Term)).is_none() {
+            if done.len() >= 64 && done.len() * 2 >= open.len_linear() { reap(mut open, done) }
+            let ready = std.sys.Poll.wait(mut poller, mut events, .Some(STOP_CHECK_NS)) ?? 0
+            if ready == 0 { continue }
+            // a failure: the peer left before it was taken, or there are no descriptors for now
+            let fd = std.sys.Net.accept_nonblocking(listener) catch { std.sys.IoError { .. } => { continue } }
+            match accepted.send(move fd) {
+                .Ok(_) => {}
+                .Err(.Closed { item }) => std.sys.Net.close(move item) ?? ()
+                .Err(.Full { item }) => std.sys.Net.close(move item) ?? ()
+            }
+            let number = count
+            count += 1
+            let task = fork { take(accepted, done, number, stopping) }
+            open.push_linear(Open { number, task: move task })
+        }
+        stopping.store(true, .Release)
+        std.Vec.drain_with<Open>(move open) { move one => join(move one) }
+    }
+}
+
+/// What the entry point runs: the server, or with RUNR_MODE=schedule the handler once. The answer
+/// is the program's exit status.
+pub fn run() -> u8 needs { Function, Env, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.sys.Signals, std.tasks.Tasks } {
+    if (Env.var("RUNR_MODE") ?? "http") == "schedule" {
+        let event = std.json.object()
+        event.push("trigger", .Str("schedule"))
+        let context = Context { trigger: "schedule", method: "", path: "", query: "", headers: [] }
+        return try {
+            let result = Function.call(event.finish(), context)?
+            std.sys.Stdio.write_out("${text_of(result)}\n")?
+            0
+        } catch {
+            Failure { message } => { std.sys.Stdio.eprintln("Error: $message"); 1 },
+            std.sys.IoError { .. } => 1,
+        }
+    }
+    let text = Env.var("PORT") ?? "8080"
+    let port = std.num.parse_u64(text) ?? 0
+    if port == 0 || port > 65535 {
+        std.sys.Stdio.eprintln("PORT=$text is no port number")
+        return 2
+    }
+    try { serve(port.to_u16())?; 0 } catch {
+        e => { std.sys.Stdio.eprintln("Error: $e"); 1 }
+    }
+}
